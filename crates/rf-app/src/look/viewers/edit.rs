@@ -11,7 +11,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_core::textedit::{EditBuffer, SaveError};
+use rf_core::textedit::{EditBuffer, LeaveEdit, SaveError, leave_edit};
 
 use crate::t;
 use crate::theme::Palette;
@@ -31,7 +31,11 @@ pub struct TextEdit {
     confirming: bool,
     /// The user is finished; the viewer reads this and goes back to the preview.
     done: bool,
+    /// Text was written to the file: the preview under the editor has to read it again.
+    saved: bool,
     _sub: Subscription,
+    /// Takes Escape before the text box does (see [`TextEdit::new`]).
+    _keys: Subscription,
 }
 
 impl TextEdit {
@@ -56,12 +60,46 @@ impl TextEdit {
             });
             // typing starts right away
             input.update(cx, |s, cx| s.focus(window, cx));
-            TextEdit { path: path.to_path_buf(), buffer, input, error: None, changed: false, confirming: false, done: false, _sub }
+            // The text box has Escape of its own (its `Escape` action): taken here, before any
+            // action is dispatched, Escape means "leave the edit", with the same question when
+            // there is unsaved text. Otherwise the box would take the key and the window would
+            // close under the editor.
+            let this = cx.weak_entity();
+            let focus = input.read(cx).focus_handle(cx);
+            let _keys = cx.intercept_keystrokes(move |ev, window, cx| {
+                let m = &ev.keystroke.modifiers;
+                if ev.keystroke.key != "escape" || m.control || m.alt || m.shift || m.platform {
+                    return;
+                }
+                if !focus.is_focused(window) {
+                    return;
+                }
+                let Some(this) = this.upgrade() else { return };
+                cx.stop_propagation();
+                let _ = this.update(cx, |edit, cx| edit.cancel(cx));
+            });
+            TextEdit {
+                path: path.to_path_buf(),
+                buffer,
+                input,
+                error: None,
+                changed: false,
+                confirming: false,
+                done: false,
+                saved: false,
+                _sub,
+                _keys,
+            }
         }))
     }
 
     pub fn is_done(&self) -> bool {
         self.done
+    }
+
+    /// Whether text was written to the file (the preview under the editor is then out of date).
+    pub fn was_saved(&self) -> bool {
+        self.saved
     }
 
     fn text(&self, cx: &App) -> String {
@@ -75,11 +113,13 @@ impl TextEdit {
     /// Saves the text box's text. `overwrite` replaces a file that changed on disk meanwhile.
     pub fn save(&mut self, overwrite: bool, cx: &mut Context<Self>) {
         self.buffer.set_text(self.text(cx));
+        let wrote = self.buffer.dirty();
         match self.buffer.save(overwrite) {
             Ok(()) => {
                 self.error = None;
                 self.changed = false;
                 self.confirming = false;
+                self.saved |= wrote;
             }
             Err(SaveError::ChangedOnDisk) => {
                 self.changed = true;
@@ -92,10 +132,20 @@ impl TextEdit {
 
     /// "Done": back to the preview, but not over unsaved text.
     pub fn request_done(&mut self, cx: &mut Context<Self>) {
-        if self.dirty(cx) {
-            self.confirming = true;
-        } else {
-            self.done = true;
+        match leave_edit(self.dirty(cx), false) {
+            LeaveEdit::Ask => self.confirming = true,
+            _ => self.done = true,
+        }
+        cx.notify();
+    }
+
+    /// Escape: puts the discard question away, or leaves the edit (asking first when the text
+    /// box has unsaved text).
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        match leave_edit(self.dirty(cx), self.confirming) {
+            LeaveEdit::Dismiss => self.confirming = false,
+            LeaveEdit::Ask => self.confirming = true,
+            LeaveEdit::Close => self.done = true,
         }
         cx.notify();
     }
@@ -108,16 +158,23 @@ impl TextEdit {
 pub struct EditHost {
     path: PathBuf,
     edit: Option<Entity<TextEdit>>,
+    /// The editor saved before it closed: the preview has to read the file again.
+    saved: bool,
 }
 
 impl EditHost {
     pub fn new(path: PathBuf, cx: &mut App) -> Entity<Self> {
-        cx.new(|_| EditHost { path, edit: None })
+        cx.new(|_| EditHost { path, edit: None, saved: false })
     }
 
-    /// Opens the editor, or closes it when it is already open.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Opens the editor, or closes it when it is already open (asking first over unsaved text).
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit.take().is_some() {
+        if let Some(edit) = self.edit.clone() {
+            edit.update(cx, |e, cx| e.request_done(cx));
             cx.notify();
             return;
         }
@@ -129,16 +186,37 @@ impl EditHost {
         self.edit.is_some()
     }
 
+    /// Unsaved text in the editor: closing or switching the preview has to ask first.
+    pub fn unsaved(&self, cx: &App) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.read(cx).dirty(cx))
+    }
+
     /// The editor on show, unless it is finished (then it is dropped here and the preview
     /// comes back).
     pub fn current(&mut self, cx: &mut Context<Self>) -> Option<Entity<TextEdit>> {
         let edit = self.edit.clone()?;
         if edit.read(cx).is_done() {
+            self.saved |= edit.read(cx).was_saved();
             self.edit = None;
             None
         } else {
             Some(edit)
         }
+    }
+
+    /// Whether the editor saved text before it closed: the preview under it is out of date and
+    /// reads the file again (once).
+    pub fn take_saved(&mut self) -> bool {
+        std::mem::take(&mut self.saved)
+    }
+
+    /// Throws the editor's text away: the question was answered and the preview comes back (a
+    /// save it made meanwhile still reloads it).
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit) = self.edit.take() {
+            self.saved |= edit.read(cx).was_saved();
+        }
+        cx.notify();
     }
 
     /// The keys the editor takes while it is open: Ctrl+S saves. True when the key was taken.

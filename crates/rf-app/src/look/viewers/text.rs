@@ -90,8 +90,21 @@ impl Viewer for TextViewer {
             if let Some(edit) = host.update(cx, |h, cx| h.current(cx)) {
                 return edit.into_any_element();
             }
+            // (the editor saved: the preview shows what is on disk now, not what it opened)
+            if host.update(cx, |h, _| h.take_saved()) {
+                let path = host.read(cx).path().to_path_buf();
+                self.view = Some(cx.new(|cx| TextView::new(&path, cx)));
+            }
         }
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
+    }
+    fn unsaved(&self, cx: &App) -> bool {
+        self.host.as_ref().is_some_and(|h| h.read(cx).unsaved(cx))
+    }
+    fn discard_edit(&mut self, cx: &mut App) {
+        if let Some(host) = self.host.clone() {
+            host.update(cx, |h, cx| h.discard(cx));
+        }
     }
     fn on_key(&mut self, key: &str, mods: &Modifiers, _window: &mut Window, cx: &mut App) -> bool {
         // (while the editor is open the viewer's own shortcuts are off: Ctrl+S saves)

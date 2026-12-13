@@ -1,6 +1,7 @@
 //! Markdown, rendered (headings, lists, code, links, tables) instead of the raw text the text
 //! viewer would show. Very large files: the first 2 MB.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -20,6 +21,28 @@ pub struct MarkdownViewer {
     error: Option<String>,
     /// The editor, when the Settings let this file be edited here (issue 2205).
     host: Option<Entity<super::edit::EditHost>>,
+}
+
+impl MarkdownViewer {
+    /// Reads the file and renders it; the editor calls this again after a save, so the
+    /// preview shows the saved text and not the one it opened.
+    fn load(&mut self, path: &Path, ext: &str, cx: &mut App) {
+        let text = if ext == "ipynb" {
+            std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| notebook(&b))
+        } else {
+            read(path).map_err(|e| e.to_string())
+        };
+        match text {
+            Ok(t) => {
+                self.error = None;
+                self.text = Some(cx.new(|cx| TextViewState::markdown(&html_blocks_as_text(&github_alerts(&t)), cx)));
+            }
+            Err(e) => {
+                self.text = None;
+                self.error = Some(e);
+            }
+        }
+    }
 }
 
 /// Ctrl+A in a rendered text: selects all of it (the toolkit's own Ctrl+A works only once the text has been clicked).
@@ -339,17 +362,18 @@ impl Viewer for MarkdownViewer {
         // (a setting of the preview, off by default: nobody edits a file by accident)
         self.host = (cx.global::<LookSettings>().look_edit_enabled && rf_core::textedit::editable_path(&f.path))
             .then(|| super::edit::EditHost::new(f.path.clone(), cx));
-        let text = if f.ext == "ipynb" { std::fs::read(&f.path).map_err(|e| e.to_string()).and_then(|b| notebook(&b)) } else { read(&f.path).map_err(|e| e.to_string()) };
-        match text {
-            Ok(t) => self.text = Some(cx.new(|cx| TextViewState::markdown(&html_blocks_as_text(&github_alerts(&t)), cx))),
-            Err(e) => self.error = Some(e),
-        }
+        self.load(&f.path, &f.ext, cx);
         Prepared::new((900.0, 760.0), super::file_name(&f.path))
     }
     fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
         if let Some(host) = self.host.clone() {
             if let Some(edit) = host.update(cx, |h, cx| h.current(cx)) {
                 return edit.into_any_element();
+            }
+            // (the editor saved: the preview shows what is on disk now, not what it opened)
+            if host.update(cx, |h, _| h.take_saved()) {
+                let path = host.read(cx).path().to_path_buf();
+                self.load(&path, &Probe::ext_of(&path), cx);
             }
         }
         let p = crate::theme::Palette::for_window(window);
@@ -389,6 +413,14 @@ impl Viewer for MarkdownViewer {
             }
         }
         select_all_key(self.text.as_ref(), key, mods, cx)
+    }
+    fn unsaved(&self, cx: &App) -> bool {
+        self.host.as_ref().is_some_and(|h| h.read(cx).unsaved(cx))
+    }
+    fn discard_edit(&mut self, cx: &mut App) {
+        if let Some(host) = self.host.clone() {
+            host.update(cx, |h, cx| h.discard(cx));
+        }
     }
     fn cleanup(&mut self) {
         self.text = None;

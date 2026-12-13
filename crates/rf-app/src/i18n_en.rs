@@ -3174,6 +3174,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Anahtarlar bir moda uymuyor", "The switches match no mode"),
     ("Düzenle", "Edit"),
     ("Üzerine yaz", "Overwrite"),
+    ("Kaydedilmemiş değişiklikler", "Unsaved changes"),
     ("Dosya diskte değişti: üzerine yazmadan önce onaylayın", "The file changed on disk: confirm before overwriting"),
     ("Kaydedilmemiş değişiklikler atılsın mı?", "Discard the unsaved changes?"),
     ("At", "Discard"),
