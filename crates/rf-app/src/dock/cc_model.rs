@@ -693,7 +693,7 @@ pub fn vpn_icon(s: Option<&Snapshot>) -> L {
     match s {
         Some(s) if s.profiles.iter().any(Profile::busy) => L::ShieldEllipsis,
         Some(s) if s.profiles.iter().any(Profile::active) => L::ShieldLock,
-        Some(s) if s.error.is_some() => L::ShieldAlert,
+        Some(s) if s.error.is_some() || s.profiles.iter().any(|p| p.error.is_some()) => L::ShieldAlert,
         _ => L::Shield,
     }
 }
@@ -719,7 +719,9 @@ pub fn vpn_text(s: Option<&Snapshot>, tooltip: bool, w: Words) -> TileText {
         name.to_string()
     } else if s.is_none() {
         (w.tr)("Yükleniyor…").into()
-    } else if s.is_some_and(|s| s.error.is_some()) {
+    } else if profiles.iter().any(Profile::needs_sign_in) {
+        (w.tr)("Oturum açın").into()
+    } else if s.is_some_and(|s| s.error.is_some()) || profiles.iter().any(|p| p.error.is_some()) {
         (w.tr)("VPN ayarlarını kontrol edin").into()
     } else {
         (w.tr)("Bağlı değil").into()

@@ -28,6 +28,7 @@ struct Id {
 pub struct Profile {
     id: Id,
     pub shared: bool,
+    passwordless: bool,
     pub state: State,
     pub error: Option<u32>,
 }
@@ -42,11 +43,19 @@ pub enum State {
 
 impl Profile {
     fn new(name: String, book: String, shared: bool) -> Self {
-        Self { id: Id { name, book }, shared, state: State::Disconnected, error: None }
+        Self { id: Id { name, book }, shared, passwordless: false, state: State::Disconnected, error: None }
     }
 
     pub fn name(&self) -> &str {
         &self.id.name
+    }
+
+    pub fn needs_sign_in(&self) -> bool {
+        self.state == State::Disconnected && matches!(self.error, Some(
+            ERROR_INTERACTIVE_MODE | ERROR_AUTHENTICATION_FAILURE | ERROR_SMART_CARD_REQUIRED |
+            ERROR_CANNOT_USE_LOGON_CREDENTIALS | ERROR_EAPTLS_CACHE_CREDENTIALS_INVALID |
+            ERROR_EAPTLS_SCARD_CACHE_CREDENTIALS_INVALID | ERROR_EAPTLS_PASSWD_INVALID
+        ))
     }
 
     pub fn busy(&self) -> bool {
@@ -153,7 +162,10 @@ fn profiles() -> Result<Snapshot, u32> {
         if code != 0 {
             s.error = Some(code);
         } else if data[0].dwType == RASET_Vpn {
-            s.profiles.push(Profile::new(text(&entry.szEntryName), text(&entry.szPhonebookPath), entry.dwFlags & REN_AllUsers != 0));
+            let mut profile = Profile::new(text(&entry.szEntryName), text(&entry.szPhonebookPath), entry.dwFlags & REN_AllUsers != 0);
+            profile.passwordless = data[0].dwfOptions & RASEO_UseLogonCredentials != 0
+                || data[0].dwfOptions2 & RASEO2_RequireMachineCertificates != 0;
+            s.profiles.push(profile);
         }
     }
     Ok(s)
@@ -168,13 +180,68 @@ fn matches_connection(id: &Id, c: &RASCONNW) -> bool {
     id.name.eq_ignore_ascii_case(&text(&c.szEntryName)) && id.book.eq_ignore_ascii_case(&text(&c.szPhonebook))
 }
 
-fn dial(id: &Id) -> u32 {
+// An empty username and password can make RasDial use the Windows account (#2097).
+// Accept only a complete saved login. The password field is an opaque RAS handle.
+fn apply_saved(params: &mut RASDIALPARAMSW, saved: &RASCREDENTIALSW) -> Result<(), u32> {
+    let required = RASCM_UserName | RASCM_Password;
+    if saved.dwMask & required != required || saved.szUserName[0] == 0 || saved.szPassword[0] == 0 {
+        return Err(ERROR_INTERACTIVE_MODE);
+    }
+    params.szUserName = saved.szUserName;
+    params.szPassword = saved.szPassword;
+    if saved.dwMask & RASCM_Domain != 0 {
+        params.szDomain = saved.szDomain;
+    }
+    Ok(())
+}
+
+fn dial(id: &Id, passwordless: bool) -> u32 {
     let book = wide(&id.book);
     let name = wide(&id.name);
-    let mut dlg = RASDIALDLG { dwSize: size_of::<RASDIALDLG>() as u32, ..Default::default() };
-    // Windows handles saved credentials, MFA and cancellation. Never read dial parameters.
-    let ok = unsafe { RasDialDlgW(PCWSTR(book.as_ptr()), PCWSTR(name.as_ptr()), PCWSTR::null(), &mut dlg) };
-    if ok.as_bool() { 0 } else if dlg.dwError == 0 { 1223 } else { dlg.dwError }
+    let book = PCWSTR(book.as_ptr());
+    let mut params = RASDIALPARAMSW { dwSize: size_of::<RASDIALPARAMSW>() as u32, ..Default::default() };
+    params.szEntryName[..name.len()].copy_from_slice(&name);
+    let mut ext = RASDIALEXTENSIONS { dwSize: size_of::<RASDIALEXTENSIONS>() as u32, ..Default::default() };
+    let mut identity = std::ptr::null_mut();
+    let mut saved = RASCREDENTIALSW {
+        dwSize: size_of::<RASCREDENTIALSW>() as u32,
+        dwMask: RASCM_UserName | RASCM_Password | RASCM_Domain,
+        ..Default::default()
+    };
+
+    // Ask the configured EAP provider for a silent identity first. Windows owns its
+    // variable-length buffer until the synchronous call on this worker returns.
+    let entry = PCWSTR(name.as_ptr());
+    match unsafe { RasGetEapUserIdentityW(book, entry, RASEAPF_NonInteractive, Default::default(), &mut identity) } {
+        0 if !identity.is_null() => unsafe {
+            params.szUserName = (*identity).szUserName;
+            ext.RasEapInfo.dwSizeofEapInfo = (*identity).dwSizeofEapInfo;
+            ext.RasEapInfo.pbEapInfo = std::ptr::addr_of_mut!((*identity).pbEapInfo).cast();
+        },
+        0 => return ERROR_INTERACTIVE_MODE,
+        ERROR_INVALID_FUNCTION_FOR_ENTRY if passwordless => {}
+        ERROR_INVALID_FUNCTION_FOR_ENTRY => {
+            let code = unsafe { RasGetCredentialsW(book, entry, &mut saved) };
+            if code != 0 {
+                return code;
+            }
+            if let Err(code) = apply_saved(&mut params, &saved) {
+                return code;
+            }
+        }
+        code => return code,
+    }
+
+    let mut connection = HRASCONN::default();
+    let code = unsafe { RasDialW(Some(&ext), book, &params, 0, None, &mut connection) };
+    if !identity.is_null() {
+        unsafe { RasFreeEapUserIdentityW(identity); }
+    }
+    // A failed dial can still allocate a connection. A successful one stays up until disconnect.
+    if code != 0 && !connection.0.is_null() {
+        unsafe { let _ = RasHangUpW(connection); }
+    }
+    code
 }
 
 fn watch(tx: mpsc::Sender<Request>) {
@@ -195,20 +262,20 @@ fn watch(tx: mpsc::Sender<Request>) {
 
 fn eligible(s: &Snapshot, clicked: &Profile, quick: bool) -> bool {
     !clicked.busy() && (!quick || s.single().is_some()) &&
-        s.profiles.iter().any(|p| p.id == clicked.id && p.state == clicked.state)
+        s.profiles.iter().any(|p| p.id == clicked.id && p.state == clicked.state && p.passwordless == clicked.passwordless)
 }
 
 struct Pending {
     start: Instant,
     state: State,
-    dialog: bool,
+    dialing: bool,
 }
 
 fn reconcile(s: &mut Snapshot, live: &[RASCONNW], pending: &mut HashMap<Id, Pending>, errors: &mut HashMap<Id, (u32, bool)>) {
-    // Removed profiles must not leave the worker polling forever. An outstanding dialog
+    // Removed profiles must not leave the worker polling forever. An outstanding dial
     // still owns its guard until Windows returns, even if its phonebook disappears.
     if s.error.is_none() {
-        pending.retain(|id, job| job.dialog || s.profiles.iter().any(|p| p.id == *id));
+        pending.retain(|id, job| job.dialing || s.profiles.iter().any(|p| p.id == *id));
         errors.retain(|id, _| s.profiles.iter().any(|p| p.id == *id));
     }
     for p in &mut s.profiles {
@@ -216,12 +283,12 @@ fn reconcile(s: &mut Snapshot, live: &[RASCONNW], pending: &mut HashMap<Id, Pend
         p.state = if connected { State::Connected } else { State::Disconnected };
         if let Some(job) = pending.get(&p.id) {
             let done = connected == (job.state == State::Connecting);
-            if !job.dialog && done {
+            if !job.dialing && done {
                 pending.remove(&p.id);
                 errors.remove(&p.id);
-            } else if job.start.elapsed() > Duration::from_secs(if job.dialog { 120 } else { 30 }) {
+            } else if job.start.elapsed() > Duration::from_secs(if job.dialing { 120 } else { 30 }) {
                 errors.insert(p.id.clone(), (1460, job.state == State::Connecting));
-                if job.dialog {
+                if job.dialing {
                     p.state = job.state;
                 } else {
                     pending.remove(&p.id);
@@ -248,7 +315,7 @@ fn run(hub: &Hub<Snapshot>, rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Reques
         if let Request::Finished(id, code) = &request {
             if *code == 0 {
                 if let Some(job) = pending.get_mut(id) {
-                    job.dialog = false;
+                    job.dialing = false;
                     job.start = Instant::now();
                 }
             } else {
@@ -278,7 +345,7 @@ fn run(hub: &Hub<Snapshot>, rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Reques
                         let reply = tx.clone();
                         let target = id.clone();
                         thread::Builder::new().name("vpn-sign-in".into()).spawn(move || {
-                            let code = dial(&target);
+                            let code = dial(&target, clicked.passwordless);
                             let _ = reply.send(Request::Finished(target, code));
                         }).map_or(8, |_| 0)
                     } else {
@@ -291,7 +358,7 @@ fn run(hub: &Hub<Snapshot>, rx: mpsc::Receiver<Request>, tx: mpsc::Sender<Reques
                         p.error = None;
                         if code == 0 {
                             p.state = if connecting { State::Connecting } else { State::Disconnecting };
-                            pending.insert(id, Pending { start: Instant::now(), state: p.state, dialog: connecting });
+                            pending.insert(id, Pending { start: Instant::now(), state: p.state, dialing: connecting });
                         } else {
                             p.error = Some(code);
                             errors.insert(id, (code, connecting));
@@ -321,6 +388,40 @@ mod tests {
         c.szEntryName[..name.len()].copy_from_slice(&name);
         c.szPhonebook[..book.len()].copy_from_slice(&book);
         c
+    }
+
+    #[test]
+    fn only_authentication_errors_offer_windows_sign_in() {
+        let mut p = Profile::new("Office".into(), "user".into(), false);
+        assert!(!p.needs_sign_in());
+        for code in [ERROR_INTERACTIVE_MODE, ERROR_AUTHENTICATION_FAILURE, ERROR_SMART_CARD_REQUIRED] {
+            p.error = Some(code);
+            assert!(p.needs_sign_in());
+        }
+        p.error = Some(1460);
+        assert!(!p.needs_sign_in());
+    }
+
+    #[test]
+    fn missing_credentials_never_silently_use_the_windows_account() {
+        let mut params = RASDIALPARAMSW::default();
+        let mut saved = RASCREDENTIALSW::default();
+        for mask in [0, RASCM_UserName, RASCM_Password] {
+            saved.dwMask = mask;
+            assert_eq!(apply_saved(&mut params, &saved), Err(ERROR_INTERACTIVE_MODE));
+        }
+        saved.dwMask = RASCM_UserName | RASCM_Password;
+        assert_eq!(apply_saved(&mut params, &saved), Err(ERROR_INTERACTIVE_MODE));
+        saved.szUserName[0] = 65;
+        saved.szPassword[0] = 42;
+        saved.szDomain[0] = 66;
+        assert_eq!(apply_saved(&mut params, &saved), Ok(()));
+        assert_eq!(params.szUserName[0], 65);
+        assert_eq!(params.szPassword[0], 42);
+        assert_eq!(params.szDomain[0], 0);
+        saved.dwMask |= RASCM_Domain;
+        assert_eq!(apply_saved(&mut params, &saved), Ok(()));
+        assert_eq!(params.szDomain[0], 66);
     }
 
     #[test]
@@ -359,16 +460,16 @@ mod tests {
     }
 
     #[test]
-    fn timeout_keeps_the_windows_dialog_guard_until_it_returns() {
+    fn timeout_blocks_a_second_dial_until_windows_returns() {
         let p = Profile::new("Office".into(), "user".into(), false);
         let mut s = Snapshot { profiles: vec![p.clone()], error: None };
         let mut pending = HashMap::new();
         let mut errors = HashMap::new();
-        pending.insert(p.id.clone(), Pending { start: Instant::now() - Duration::from_secs(121), state: State::Connecting, dialog: true });
+        pending.insert(p.id.clone(), Pending { start: Instant::now() - Duration::from_secs(121), state: State::Connecting, dialing: true });
         reconcile(&mut s, &[], &mut pending, &mut errors);
         assert_eq!(s.profiles[0].error, Some(1460));
         assert!(s.single().is_none());
-        pending.get_mut(&p.id).unwrap().dialog = false;
+        pending.get_mut(&p.id).unwrap().dialing = false;
         reconcile(&mut s, &[live("Office", "user")], &mut pending, &mut errors);
         assert!(pending.is_empty() && errors.is_empty());
         assert!(s.single().unwrap().active());
@@ -379,6 +480,9 @@ mod tests {
         let p = Profile::new("Office".into(), "user".into(), false);
         let mut s = Snapshot { profiles: vec![p.clone()], error: None };
         assert!(eligible(&s, &p, true));
+        s.profiles[0].passwordless = true;
+        assert!(!eligible(&s, &p, true), "the profile changed its sign-in method after the click");
+        s.profiles[0].passwordless = false;
         s.profiles.push(Profile::new("Office".into(), "shared".into(), true));
         assert!(!eligible(&s, &p, true));
         assert!(eligible(&s, &p, false));

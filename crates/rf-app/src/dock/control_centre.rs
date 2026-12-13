@@ -1377,6 +1377,7 @@ impl CcView {
                 let stop = self.stop(id, 1, cx);
                 let target = (kind == Switch::Vpn).then(|| sysstate::vpn(cx).and_then(vpn::Snapshot::single).cloned()).flatten();
                 let tip = match &target {
+                    Some(p) if p.needs_sign_in() => t!("VPN ayarlarında oturum açın"),
                     Some(p) if p.active() => t!("Bağlantıyı kes"),
                     Some(_) => t!("Bağlan"),
                     None if kind == Switch::Vpn => "VPN",
@@ -1391,7 +1392,11 @@ impl CcView {
                         Switch::Wired => this.press_wired(cx),
                         Switch::Vpn => {
                             if let Some(p) = &target {
-                                vpn::toggle(p, true);
+                                if p.needs_sign_in() {
+                                    this.open_settings("ms-settings:network-vpn", cx);
+                                } else {
+                                    vpn::toggle(p, true);
+                                }
                             } else if !this.is_open(Detail::Vpn) {
                                 this.toggle_detail(Detail::Vpn, cx);
                             }
@@ -2206,10 +2211,9 @@ impl CcView {
             .child(Icon::new(cc_model::vpn_icon(s.as_ref())).size(px(16.)))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("VPN")).into_any_element();
         let mut rows = Vec::new();
-        let error = |code: u32, prompt: bool| {
+        let error = |code: u32| {
             let help = match code {
                 691 | 646..=649 => t!("Oturum açma bilgilerini kontrol edin"),
-                1460 if prompt => t!("Windows istemini kontrol edin"),
                 718 | 1460 => t!("Zaman aşımı. Yeniden deneyin."),
                 _ => t!("VPN ayarlarını kontrol edin"),
             };
@@ -2217,7 +2221,7 @@ impl CcView {
         };
         if let Some(s) = s {
             if let Some(code) = s.error {
-                rows.push(self.detail_row(("cc-vpn-error", 0), Some(L::ShieldAlert), error(code, false), None, None, look, None, cx));
+                rows.push(self.detail_row(("cc-vpn-error", 0), Some(L::ShieldAlert), error(code), None, None, look, None, cx));
             } else if s.profiles.is_empty() {
                 rows.push(self.detail_line(t!("VPN profili yok"), look));
             }
@@ -2239,7 +2243,12 @@ impl CcView {
                 };
                 rows.push(self.detail_row_body(("cc-vpn-profile", i), Some(icon), name, Some(label.into()), p.active().then_some(L::Check), look, click, cx));
                 if let Some(code) = p.error {
-                    rows.push(self.detail_row(("cc-vpn-failure", i), Some(L::ShieldAlert), error(code, p.busy()), None, None, look, None, cx));
+                    if p.needs_sign_in() {
+                        let sign_in: RowClick = Rc::new(|this, _, cx| this.open_settings("ms-settings:network-vpn", cx));
+                        rows.push(self.detail_row(("cc-vpn-failure", i), Some(L::ShieldAlert), t!("VPN ayarlarında oturum açın").into(), Some(code.to_string()), None, look, Some(sign_in), cx));
+                    } else {
+                        rows.push(self.detail_row(("cc-vpn-failure", i), Some(L::ShieldAlert), error(code), None, None, look, None, cx));
+                    }
                 }
             }
         } else {

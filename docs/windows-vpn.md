@@ -4,7 +4,7 @@ The Dock uses existing Windows VPN profiles. Create or edit one in Windows Setti
 
 * In Settings → Dock and shell → Dock: right island → Status icons, enable VPN to put a shield on the primary Dock. Drag it like the other status icons. Hover for the active names. The shield shows a lock when connected and dots during a change.
 * Under Shown in the control centre, the VPN tile has its own visibility switch. With exactly one available profile, press the round shield to connect or disconnect. With zero or several profiles it opens the list. Press the label or the tray shield to open the list without changing a connection.
-* Choose Connect or Disconnect on the desired row. A check marks a live connection. All-user entries are labeled separately. Complete any sign-in in the Windows dialog. If a prompt times out, finish or cancel it before retrying.
+* Choose Connect or Disconnect on the desired row. A check marks a live connection. All-user entries are labeled separately. The Dock tries to connect silently. If sign-in is required, choose **Sign in via VPN settings**, then select **Connect** for that profile in Windows. With a single profile, pressing the shield again also opens VPN settings when sign-in is required.
 
 ## Build and try a local copy
 
@@ -24,6 +24,6 @@ Use a Windows session without another rustyfiles Dock. The Dock has its own sing
 
 ## Implementation and checks
 
-The network indicator alone cannot identify a Windows VPN profile ([#2097](https://github.com/gelenmedya/rustyfiles/issues/2097)). A single background RAS service enumerates VPN entries from both phonebooks and matches active connections by phonebook and entry name. Windows handles authentication through RasDialDlgW. The Dock never requests credentials. Changes from other apps appear when RAS reports the connection or disconnection. External sign-in progress may be unavailable. A periodic refresh covers phonebook edits and missed events. Third-party tunnels without RAS profiles do not appear.
+The network indicator alone cannot identify a Windows VPN profile ([#2097](https://github.com/gelenmedya/rustyfiles/issues/2097)). A single background RAS service enumerates VPN entries from both phonebooks and matches active connections by phonebook and entry name. The Dock calls RasDialW with a Windows-managed saved password handle, an EAP identity, or the profile’s configured Windows sign-in or machine certificate. It never requests the password itself. If Windows needs interaction, the Dock offers the Windows VPN settings page. Changes from other apps appear when RAS reports the connection or disconnection. External sign-in progress may be unavailable. A periodic refresh covers phonebook edits and missed events. Third-party tunnels without RAS profiles do not appear.
 
 Run `cargo test --locked -p rf-app -p rf-win -p rf-core` with isolated settings. To check a live build, try an empty list, one profile, then multiple personal and shared profiles. Verify that only the chosen profile changes, including after a failed sign-in. Connect in Windows Settings and restart the Dock. Check both surfaces, hide each independently, and verify persistence after restart. Check scrolling, focus, dismissal and positioning with both themes and monitors at different scales.
