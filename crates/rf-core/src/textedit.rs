@@ -65,6 +65,30 @@ pub fn editable_path(path: &Path) -> bool {
     check_path(path).is_ok()
 }
 
+/// What Escape (or the "Done" button) does to the editor that has `dirty` unsaved text and is
+/// `asking` the discard question.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LeaveEdit {
+    /// Nothing to lose: the editor closes.
+    Close,
+    /// Unsaved text: ask before throwing it away.
+    Ask,
+    /// The question is on show: Escape puts it away and the editor stays.
+    Dismiss,
+}
+
+/// The rule both Escape and "Done" follow: close when there is nothing to lose, ask when there
+/// is, and let Escape dismiss a question it put up (the same key never answers it).
+pub fn leave_edit(dirty: bool, asking: bool) -> LeaveEdit {
+    if asking {
+        LeaveEdit::Dismiss
+    } else if dirty {
+        LeaveEdit::Ask
+    } else {
+        LeaveEdit::Close
+    }
+}
+
 /// What the file held when it was opened or last saved: its length and a hash of its bytes, so
 /// that a change on disk (another program, a sync) is noticed even when the length is the same.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -353,5 +377,15 @@ mod tests {
             use std::os::unix::fs::MetadataExt;
             assert_eq!(before, fs::metadata(&p).unwrap().ino(), "nothing was written");
         }
+    }
+
+    /// Escape and "Done" share one rule: clean text closes at once, unsaved text asks first,
+    /// and Escape while the question is on show dismisses it instead of answering it.
+    #[test]
+    fn leaving_the_editor_asks_only_over_unsaved_text() {
+        assert_eq!(leave_edit(false, false), LeaveEdit::Close);
+        assert_eq!(leave_edit(true, false), LeaveEdit::Ask);
+        assert_eq!(leave_edit(true, true), LeaveEdit::Dismiss);
+        assert_eq!(leave_edit(false, true), LeaveEdit::Dismiss);
     }
 }
