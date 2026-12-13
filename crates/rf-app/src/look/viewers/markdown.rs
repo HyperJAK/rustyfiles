@@ -1,10 +1,13 @@
 //! Markdown, rendered (headings, lists, code, links, tables) instead of the raw text the text
 //! viewer would show. Very large files: the first 2 MB.
 
+use std::rc::Rc;
+
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 
-use crate::look::viewer::{Prepared, Probe, Viewer};
+use crate::look::config::LookSettings;
+use crate::look::viewer::{MoreItem, Prepared, Probe, Viewer};
 use crate::t;
 
 const EXTENSIONS: &[&str] = &["md", "markdown", "mdx", "mdown", "mkd", "mkdn", "rmd", "qmd", "ipynb"];
@@ -15,6 +18,8 @@ pub struct MarkdownViewer {
     /// The rendered text, kept so that Ctrl+A can select all of it.
     text: Option<Entity<TextViewState>>,
     error: Option<String>,
+    /// The editor, when the Settings let this file be edited here (issue 2205).
+    host: Option<Entity<super::edit::EditHost>>,
 }
 
 /// Ctrl+A in a rendered text: selects all of it (the toolkit's own Ctrl+A works only once the text has been clicked).
@@ -331,6 +336,9 @@ impl Viewer for MarkdownViewer {
         f.is_file() && EXTENSIONS.contains(&f.ext.as_str())
     }
     fn prepare(&mut self, f: &Probe, cx: &mut App) -> Prepared {
+        // (a setting of the preview, off by default: nobody edits a file by accident)
+        self.host = (cx.global::<LookSettings>().look_edit_enabled && rf_core::textedit::editable_path(&f.path))
+            .then(|| super::edit::EditHost::new(f.path.clone(), cx));
         let text = if f.ext == "ipynb" { std::fs::read(&f.path).map_err(|e| e.to_string()).and_then(|b| notebook(&b)) } else { read(&f.path).map_err(|e| e.to_string()) };
         match text {
             Ok(t) => self.text = Some(cx.new(|cx| TextViewState::markdown(&html_blocks_as_text(&github_alerts(&t)), cx))),
@@ -338,7 +346,12 @@ impl Viewer for MarkdownViewer {
         }
         Prepared::new((900.0, 760.0), super::file_name(&f.path))
     }
-    fn render(&mut self, window: &mut Window, _cx: &mut App) -> AnyElement {
+    fn render(&mut self, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let Some(host) = self.host.clone() {
+            if let Some(edit) = host.update(cx, |h, cx| h.current(cx)) {
+                return edit.into_any_element();
+            }
+        }
         let p = crate::theme::Palette::for_window(window);
         match (&self.text, &self.error) {
             (Some(t), _) => div()
@@ -359,12 +372,28 @@ impl Viewer for MarkdownViewer {
             (None, e) => div().size_full().p_4().text_color(p.danger).child(e.clone().unwrap_or_default()).into_any_element(),
         }
     }
+    fn more_menu(&self) -> Vec<MoreItem> {
+        let Some(host) = self.host.clone() else { return vec![] };
+        vec![MoreItem {
+            label: t!("Düzenle").into(),
+            action: Rc::new(move |window: &mut Window, cx: &mut App| {
+                host.update(cx, |h, cx| h.open(window, cx));
+            }),
+        }]
+    }
     fn on_key(&mut self, key: &str, mods: &Modifiers, _window: &mut Window, cx: &mut App) -> bool {
+        // (while the editor is open the viewer's own shortcuts are off: Ctrl+S saves)
+        if let Some(host) = self.host.clone() {
+            if host.read(cx).is_open() {
+                return host.update(cx, |h, cx| h.key(key, mods, cx));
+            }
+        }
         select_all_key(self.text.as_ref(), key, mods, cx)
     }
     fn cleanup(&mut self) {
         self.text = None;
         self.error = None;
+        self.host = None;
     }
 }
 
