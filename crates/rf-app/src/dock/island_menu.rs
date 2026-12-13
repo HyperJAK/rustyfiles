@@ -74,6 +74,7 @@ pub enum Spot {
 pub enum Page {
     Language,
     Network,
+    Vpn,
     Power,
     Security,
     DateTime,
@@ -84,6 +85,7 @@ impl Page {
     pub fn uri(self) -> &'static str {
         match self {
             Page::Language => "ms-settings:regionlanguage",
+            Page::Vpn => "ms-settings:network-vpn",
             Page::Network => "ms-settings:network",
             Page::Power => "ms-settings:powersleep",
             Page::Security => "windowsdefender:",
@@ -158,6 +160,7 @@ pub enum Head {
 pub fn page_of(s: Status) -> Option<Page> {
     match s {
         Status::Language | Status::ImeMode => Some(Page::Language),
+        Status::Vpn => Some(Page::Vpn),
         Status::Network => Some(Page::Network),
         Status::Battery => Some(Page::Power),
         Status::Security => Some(Page::Security),
@@ -843,6 +846,7 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::Magnify(DockMagnify::Full) => (None, t!("Tam").to_string(), None),
         Row::DockSettings => (Some(L::Settings), t!("Dock ayarları").to_string(), None),
         Row::Page(Page::Language) => (Some(L::Languages), t!("Dil ve klavye ayarları").to_string(), None),
+        Row::Page(Page::Vpn) => (Some(L::Shield), t!("VPN ayarları").to_string(), None),
         Row::Page(Page::Network) => (Some(L::Network), t!("Ağ ve İnternet ayarları").to_string(), None),
         Row::Page(Page::Power) => (Some(L::BatteryFull), t!("Güç ve pil ayarları").to_string(), None),
         Row::Page(Page::Security) => (Some(L::ShieldCheck), t!("Windows Güvenliği'ni aç").to_string(), None),
@@ -1055,7 +1059,7 @@ mod tests {
     #[test]
     fn the_empty_glass_offers_the_symbols_ticks_and_brings_a_hidden_one_back() {
         let offered = offered(true, false);
-        assert_eq!(offered, [Status::Eject, Status::Security, Status::Language, Status::Network, Status::Volume], "no battery on this PC");
+        assert_eq!(offered, [Status::Eject, Status::Security, Status::Language, Status::Network, Status::Volume, Status::Vpn], "no battery on this PC");
         let m = rows(&items(Spot::Glass, true, true, &offered, true));
         assert_eq!(&m[..2], [Row::TaskManager, Row::ShowDesktop]);
         assert!(m.contains(&Row::Shown(Status::Language)));
