@@ -258,7 +258,7 @@ pub(crate) fn item_tip_card(
             .child(div().flex_1().min_w_0().text_color(p.text_secondary).child(value))
     };
     let mut table = v_flex().gap(px(4.)).text_xs().line_height(px(16.));
-    for (label, value) in crate::preview::item_property_rows(path, entry, folder_size, media) {
+    for (label, value) in crate::preview::hover_card_rows(path, entry, folder_size, media) {
         table = table.child(line(label.into(), div().child(value).into_any_element()));
     }
     if let Some(state) = git {

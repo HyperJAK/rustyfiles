@@ -1107,6 +1107,25 @@ fn media_value_is_machine_graph(value: &str) -> bool {
         && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(value).is_ok()
 }
 
+/// The rows of an item's hover card: [`item_property_rows`] with a file's size in its short form alone. The exact count of bytes
+/// belongs in the details pane and Properties; on the small card it made the size wrap onto a second line (issue 1528: "size has
+/// no need to display original bytes"), as File Explorer's own tip shows only "2,4 MB".
+pub(crate) fn hover_card_rows(
+    path: &Path,
+    e: &Entry,
+    folder_size: Option<String>,
+    media: &[(&'static str, String)],
+) -> Vec<(&'static str, String)> {
+    let mut rows = item_property_rows(path, e, folder_size, media);
+    if !e.is_dir() {
+        let full = size_and_bytes(e.size);
+        if let Some(row) = rows.iter_mut().find(|(_, v)| *v == full) {
+            row.1 = format::size(e.size);
+        }
+    }
+    rows
+}
+
 pub(crate) fn item_property_rows(
     path: &Path,
     e: &Entry,
@@ -1692,7 +1711,7 @@ mod tests {
     }
 
     use super::{item_property_rows, left_at};
-    use rf_core::{Entry, EntryKind};
+    use rf_core::{Entry, EntryKind, format};
     use std::path::Path;
 
     #[test]
@@ -1702,6 +1721,17 @@ mod tests {
         assert_eq!(left_at(239.0, 240.0), None, "it was at its end");
         assert_eq!(left_at(240.0, 240.0), None);
         assert_eq!(left_at(30.0, 0.0), None, "a length that is not known yet");
+    }
+
+    #[test]
+    fn the_hover_card_gives_a_file_size_without_the_count_of_bytes() {
+        let entry = Entry::new("big.bin", EntryKind::File, 2_516_582, 0, 0, 0);
+        let path = Path::new(r"C:\parent\big.bin");
+        let full = item_property_rows(path, &entry, None, &[]);
+        let card = super::hover_card_rows(path, &entry, None, &[]);
+        assert_eq!(full.len(), card.len());
+        assert!(full.iter().any(|(_, v)| *v == super::size_and_bytes(2_516_582)));
+        assert!(card.iter().any(|(_, v)| *v == format::size(2_516_582)), "{card:?}");
     }
 
     #[test]
