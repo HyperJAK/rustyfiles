@@ -1267,6 +1267,13 @@ fn marks_to_restore(marks: &[crate::settings::SessionTabMark], tabs: usize) -> V
     out
 }
 
+/// How many tabs at the left end of the last session were pinned: the ones a start that opens no session (Home, the chosen
+/// pages) still gives back, since a pinned tab is meant to stay (issue 1950: "I pin it, and after rustyfiles is opened again the
+/// pinned tab is gone").
+fn pinned_session_tabs(marks: &[crate::settings::SessionTabMark], tabs: usize) -> usize {
+    marks_to_restore(marks, tabs).iter().take_while(|t| t.0).count()
+}
+
 /// Where tab `ix` ends up when it is pinned or unpinned: the end of the pinned group when pinned, the start of the unpinned tabs when
 /// unpinned. Both are the number of OTHER pinned tabs (pinned tabs are always the first ones).
 fn pin_destination(pinned: &[bool], ix: usize) -> usize {
@@ -2227,13 +2234,17 @@ impl Workspace {
                 this.activate(a, window, cx);
             }
             None if prefs.startup == crate::settings::StartupPref::Pages && !prefs.startup_pages.is_empty() => {
+                let pinned = this.restore_pinned_tabs(&prefs, window, cx);
                 for t in &prefs.startup_pages {
                     let loc = parse_location(t).unwrap_or(Location::Home);
                     this.open_tab(loc, window, cx);
                 }
-                this.activate(0, window, cx);
+                this.activate(pinned, window, cx);
             }
-            None => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
+            None => {
+                this.restore_pinned_tabs(&prefs, window, cx);
+                this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx)
+            }
         }
         if let Some(loc) = extra_tab {
             this.open_tab(loc, window, cx);
@@ -2409,6 +2420,19 @@ impl Workspace {
         for (ix, loc, active) in panes_to_restore(panes, self.tabs.len() - start) {
             self.open_second_pane(start + ix, loc, active, window, cx);
         }
+    }
+
+    /// The pinned tabs of the last session, put back at the left end when the window starts without the session (issue 1950); how
+    /// many there are.
+    fn restore_pinned_tabs(&mut self, prefs: &crate::settings::Settings, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let n = pinned_session_tabs(&prefs.session_tab_marks, prefs.session_tabs.len());
+        if n == 0 || !self.tabs.is_empty() {
+            return 0;
+        }
+        let panes: Vec<crate::settings::SessionPane> = prefs.session_panes.iter().filter(|p| p.tab < n).cloned().collect();
+        self.append_session_tabs(&prefs.session_tabs[..n], &panes, window, cx);
+        self.apply_marks(0, &prefs.session_tab_marks);
+        n
     }
 
     /// Pins and names the tabs `from..` as the session recorded (`marks`, indexed from `from`): see [`marks_to_restore`].
@@ -11434,6 +11458,14 @@ mod pinned_tab_tests {
             SessionTabMark { tab: 9, pinned: true, name: "gone".into() },
         ];
         assert_eq!(marks_to_restore(&odd, 3), vec![(false, None); 3]);
+    }
+
+    #[test]
+    fn only_the_pinned_tabs_at_the_left_end_come_back_without_the_session() {
+        let marks = tab_marks(&[(true, None), (true, Some("NAS".to_string())), (false, Some("Misc".to_string()))]);
+        assert_eq!(super::pinned_session_tabs(&marks, 5), 2);
+        assert_eq!(super::pinned_session_tabs(&marks, 1), 1, "a record with fewer tabs");
+        assert_eq!(super::pinned_session_tabs(&[], 3), 0);
     }
 
     #[test]
