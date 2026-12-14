@@ -3566,5 +3566,7 @@ pub const EN: &[(&str, &str)] = &[
     // The middle island thin all the time (issue 2728)
     ("Orta ada her zaman ince kalsın", "Keep the middle island thin"),
     ("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.", "When on, the middle island is as thin as the side islands even with no maximized window; it grows back when the pointer comes near."),
+    // The touch keyboard's button in the control centre (issue 2418)
+    ("Dokunmatik klavye", "Touch keyboard"),
 ];
 
