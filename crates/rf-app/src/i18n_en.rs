@@ -3426,5 +3426,6 @@ pub const EN: &[(&str, &str)] = &[
     ("At", "Discard"),
     ("Önizlemede düzenleme", "Editing in the preview pane"),
     ("Yalnız Markdown ve düz metin", "Markdown and plain text only"),
+    ("Ctrl+Shift+Enter: yönetici olarak", "Ctrl+Shift+Enter: as administrator"),
 ];
 

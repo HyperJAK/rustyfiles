@@ -1,8 +1,8 @@
 //! Quick search (Alt+Space by default): a small window over whatever app is in front that finds
 //! installed apps, files and folders (rustyfiles' name index), Chrome / Edge bookmarks, and
 //! offers a web search. A typed calculation is answered first (`calc.rs`; Enter copies). Enter
-//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook, Esc
-//! closes. What is opened often comes first, and what was chosen
+//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook,
+//! Ctrl+Shift+Enter starts an app or program as administrator, Esc closes. What is opened often comes first, and what was chosen
 //! for the same typed letters before comes first of all ("En iyi eşleşme": see `Picks`).
 //!
 //! The hotkey is registered by the running rustyfiles (`rf_win::hotkey`); with "keep running in
@@ -1406,6 +1406,16 @@ impl QuickSearch {
         let Some(item) = self.items.get(self.selected).cloned() else { return };
         let engine = cx.global::<Settings>().web_search;
         match (&item.target, how) {
+            (Target::App { id, name }, How::Admin) => {
+                let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
+                launch(move || {
+                    if let Err(e) = rf_win::dock::startapps::launch_as_admin(&app) {
+                        if !rf_win::dock::startapps::is_cancelled(&e) {
+                            log::warn!("quick search: start {} as administrator: {e:#}", app.name);
+                        }
+                    }
+                });
+            }
             (Target::App { id, name }, _) => {
                 let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
                 launch(move || {
@@ -1422,7 +1432,18 @@ impl QuickSearch {
                 rf_win::look::win::allow_any_foreground();
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
-            (Target::Path { path, dir: true }, How::Open) => {
+            (Target::Path { path, dir: false }, How::Admin) => {
+                let p = path.clone();
+                launch(move || {
+                    if let Err(e) = rf_win::dock::startapps::launch_file_as_admin(&p) {
+                        if !rf_win::dock::startapps::is_cancelled(&e) {
+                            log::warn!("quick search: start {} as administrator: {e:#}", p.display());
+                        }
+                    }
+                });
+            }
+            // (a folder has nothing to elevate: it opens as with Enter)
+            (Target::Path { path, dir: true }, How::Open | How::Admin) => {
                 // a folder opens in rustyfiles
                 let msg = path.display().to_string();
                 cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
@@ -1543,6 +1564,19 @@ enum How {
     Open,
     ShowInFolder,
     Preview,
+    /// Ctrl+Shift+Enter: an app or a program started with administrator rights (issue 2066: HyperSearch could only start an app
+    /// as the user, Start's "Run as administrator" had no counterpart). Windows asks for consent itself (UAC).
+    Admin,
+}
+
+/// The way a key or click with these modifiers chooses an item.
+fn how_for(control: bool, shift: bool) -> How {
+    match (control, shift) {
+        (true, true) => How::Admin,
+        (true, false) => How::ShowInFolder,
+        (false, true) => How::Preview,
+        (false, false) => How::Open,
+    }
 }
 
 fn open_url(url: String) {
@@ -1805,13 +1839,15 @@ impl Render for QuickSearch {
                         }
                         this.selected = ix;
                         let m = ev.modifiers();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(how_for(m.control, m.shift), cx);
                     })),
             );
         }
         // the section titles are list children too: the height they take is not a result row's
         let titles = child - n;
         let on_answer = matches!(self.items.get(self.selected), Some(Item { target: Target::Calc { .. }, .. }));
+        // an app or a file can be started as administrator (issue 2066); the hint shows only for those
+        let on_program = matches!(self.items.get(self.selected), Some(Item { target: Target::App { .. } | Target::Path { dir: false, .. }, .. }));
         let width = WIDTH;
         let vh = window.viewport_size().height;
         let max_h = self.max_h;
@@ -1862,7 +1898,7 @@ impl Render for QuickSearch {
                     }
                     "enter" => {
                         cx.stop_propagation();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(how_for(m.control, m.shift), cx);
                     }
                     "escape" => {
                         cx.stop_propagation();
@@ -1913,6 +1949,7 @@ impl Render for QuickSearch {
                                     .text_xs()
                                     .text_color(p.text_tertiary)
                                     .when(!on_answer, |d| d.child(t!("Enter: aç")).child(t!("Ctrl+Enter: klasörde göster")).child(t!("Shift+Enter: önizle")))
+                                    .when(on_program, |d| d.child(t!("Ctrl+Shift+Enter: yönetici olarak")))
                                     .when(on_answer, |d| d.child(format!("Enter: {}", t!("Panoya kopyala"))))
                                     .child(t!("Esc: kapat")),
                             )
@@ -1958,6 +1995,15 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ctrl_shift_enter_starts_as_administrator_and_the_other_keys_keep_their_meaning() {
+        use super::{How, how_for};
+        assert!(matches!(how_for(true, true), How::Admin));
+        assert!(matches!(how_for(true, false), How::ShowInFolder));
+        assert!(matches!(how_for(false, true), How::Preview));
+        assert!(matches!(how_for(false, false), How::Open));
+    }
+
     #[test]
     fn the_section_titles_do_not_take_result_rows_away() {
         use super::{LIST_ROWS, ROW_H, TITLE_H, list_height};
