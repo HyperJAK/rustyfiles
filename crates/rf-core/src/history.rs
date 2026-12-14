@@ -302,6 +302,11 @@ impl History {
         }
         self.forward.clear();
     }
+    /// Puts `to` in the place of the current entry, with no step back to what it replaces: a search that is run again while its
+    /// words are typed (issue 2372) is one place in the history, not one per letter.
+    pub fn replace(&mut self, to: Location) {
+        self.current = to.cleaned();
+    }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }
@@ -348,6 +353,18 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_replaced_while_typing_is_one_step_back() {
+        let dir = Location::Path(std::path::PathBuf::from("C:/work"));
+        let search = |q: &str| Location::Search { root: std::path::PathBuf::from("C:/work"), query: q.into() };
+        let mut h = History::new(dir.clone());
+        h.navigate(search("re"));
+        h.replace(search("rep"));
+        h.replace(search("report"));
+        assert_eq!(h.current(), &search("report").cleaned());
+        assert_eq!(h.back(), Some(&dir.cleaned()), "Back leaves the search in one step");
+    }
 
     #[test]
     fn desktop_icons_open_here() {

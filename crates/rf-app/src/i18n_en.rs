@@ -3568,5 +3568,8 @@ pub const EN: &[(&str, &str)] = &[
     // No rim on the glass of a window that fills the screen (issue 2755)
     ("Ekranı kaplayan pencerede kenar kırılması olmasın", "No edge refraction on a window that fills the screen"),
     ("Büyütülmüş ya da tam ekran bir pencerenin camı kenarlarında bükülmez, ışık ve gölge çizgisi almaz; kenarlar ekranın kenarında düz kalır.", "The glass of a maximized or full-screen window doesn't bend at its edges and gets no light or shade line there; the edges stay flat against the screen's edges."),
+    // Search subfolders while typing (issue 2372)
+    ("Yazarken alt klasörlerde de ara", "Search subfolders while typing"),
+    ("Arama kutusuna yazmayı bıraktıktan kısa bir süre sonra alt klasörler de aranır; Enter'a basmak gerekmez.", "Shortly after you stop typing in the search box, the subfolders are searched too; no need to press Enter."),
 ];
 
