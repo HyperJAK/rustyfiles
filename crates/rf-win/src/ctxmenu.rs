@@ -363,6 +363,9 @@ pub enum ShellTarget {
     One(PathBuf),
     /// The empty area of a folder.
     Background(PathBuf),
+    /// The empty area of the desktop itself (the desktop page), for its folder: asked of the shell's desktop, as File Explorer's
+    /// desktop asks, when the folder is the user's Desktop; any other folder is a [`ShellTarget::Background`].
+    Desktop(PathBuf),
 }
 
 /// A menu bitmap as top-down BGRA rows (premultiplied, as the shell hands them out).
@@ -519,7 +522,7 @@ fn working_dir(target: &ShellTarget) -> Option<PathBuf> {
         ShellTarget::Items(items) => items.first().and_then(|p| p.parent()).map(Path::to_path_buf),
         // (a drive root has no parent: it is its own folder)
         ShellTarget::One(item) => Some(item.parent().map_or_else(|| item.clone(), Path::to_path_buf)),
-        ShellTarget::Background(dir) => Some(dir.clone()),
+        ShellTarget::Background(dir) | ShellTarget::Desktop(dir) => Some(dir.clone()),
     }
 }
 
@@ -532,7 +535,7 @@ fn open_with_ext(target: &ShellTarget) -> Option<String> {
             items.iter().all(|p| ext(p).as_ref() == Some(&first)).then_some(first)
         }
         ShellTarget::One(item) => ext(item),
-        ShellTarget::Background(_) => None,
+        ShellTarget::Background(_) | ShellTarget::Desktop(_) => None,
     }
 }
 
@@ -619,7 +622,42 @@ fn context_menu_for(owner: HWND, target: &ShellTarget) -> anyhow::Result<(IConte
             let (cm, site) = menu_for_background(owner, dir)?;
             (cm, false, site)
         }
+        ShellTarget::Desktop(dir) => {
+            let (cm, site) = if is_users_desktop(dir) { menu_for_desktop(owner)? } else { menu_for_background(owner, dir)? };
+            (cm, false, site)
+        }
     })
+}
+
+/// Whether `dir` is the user's Desktop folder (`FOLDERID_Desktop`, possibly moved to OneDrive). Shell thread.
+fn is_users_desktop(dir: &Path) -> bool {
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    let Ok(p) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }) else { return false };
+    let known = unsafe { p.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+    let plain = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    known.is_some_and(|k| plain(Path::new(&k)) == plain(dir))
+}
+
+/// The menu of the desktop's empty area as File Explorer's desktop has it: the shell's desktop folder's own, so the commands
+/// registered for the desktop alone (`DesktopBackground`, and handlers that look whether they are on the desktop: NVIDIA Control
+/// Panel, AMD Software, Intel Graphics) are in it (issue 2766: the menu of the Desktop folder's path left them out).
+fn menu_for_desktop(owner: HWND) -> anyhow::Result<(IContextMenu, Option<AttachedSite>)> {
+    use windows::Win32::UI::Shell::SHGetDesktopFolder;
+    let sf: IShellFolder = unsafe { SHGetDesktopFolder()? };
+    let cm: IContextMenu = unsafe { sf.CreateViewObject(owner)? };
+    // (the empty id list is the desktop)
+    let root = ITEMIDLIST::default();
+    let mut attached = None;
+    if let Ok(item) = unsafe { SHCreateItemFromIDList::<IShellItem>(&root) }
+        && let Ok(ows) = cm.cast::<IObjectWithSite>()
+    {
+        let site: IServiceProvider = BackgroundSite { folder: sf, folder_item: item.clone(), selection_item: item, sort: None }.into();
+        if unsafe { ows.SetSite(&site) }.is_ok() {
+            attached = Some(AttachedSite(ows));
+        }
+    }
+    Ok((cm, attached))
 }
 
 /// Builds the shell menu for `target` and returns it as data plus a session id for
@@ -934,7 +972,7 @@ fn target_items(target: &ShellTarget) -> Vec<PathBuf> {
     match target {
         ShellTarget::Items(v) => v.clone(),
         ShellTarget::One(p) => vec![p.clone()],
-        ShellTarget::Background(_) => Vec::new(),
+        ShellTarget::Background(_) | ShellTarget::Desktop(_) => Vec::new(),
     }
 }
 

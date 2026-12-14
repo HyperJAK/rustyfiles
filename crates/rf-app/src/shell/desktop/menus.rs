@@ -57,6 +57,9 @@ const HIDDEN_VERBS: &[&str] = &[
     "openas",
     "newfolder",
     "{9f156763-7844-4dc4-b2b1-901f640f5155}",
+    // the desktop's own menu (issue 2766) has Windows' "Display settings" and "Personalize": ours are rows of the menu already
+    "display",
+    "personalize",
 ];
 
 fn act(me: &Me, f: impl Fn(&mut DesktopView, &mut Window, &mut Context<DesktopView>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -262,7 +265,8 @@ impl DesktopView {
         let view = fluent_menu::show_on_glass(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
         let own = more_prefix(&ctx);
         match self.backend.as_ref().and_then(|b| b.target_dir()).filter(|_| !read_only) {
-            Some(dir) => self.load_shell(view.downgrade(), ShellTarget::Background(dir), true, own, cx),
+            // (the desktop's own menu, with what programs register for the desktop alone: issue 2766)
+            Some(dir) => self.load_shell(view.downgrade(), ShellTarget::Desktop(dir), true, own, cx),
             None => {
                 let none = with_own(own.iter().map(|c| own_more_item(&me, c.clone())).collect(), self.shell_items_off());
                 view.update(cx, |m, cx| m.set_pending("more", none, cx));

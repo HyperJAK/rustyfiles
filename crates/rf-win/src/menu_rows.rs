@@ -467,6 +467,7 @@ pub(crate) fn write_request(w: &mut Vec<u8>, q: &Request) -> io::Result<()> {
         ShellTarget::Items(v) => (0, v.iter().map(PathBuf::as_path).collect()),
         ShellTarget::One(p) => (1, vec![p.as_path()]),
         ShellTarget::Background(p) => (2, vec![p.as_path()]),
+        ShellTarget::Desktop(p) => (3, vec![p.as_path()]),
     };
     w.push(kind);
     put_u32(w, paths.len() as u32);
@@ -508,6 +509,7 @@ pub(crate) fn read_request(r: &mut impl Read) -> io::Result<Request> {
         (0, _) => ShellTarget::Items(paths),
         (1, 1) => ShellTarget::One(paths.into_iter().next().unwrap_or_default()),
         (2, 1) => ShellTarget::Background(paths.into_iter().next().unwrap_or_default()),
+        (3, 1) => ShellTarget::Desktop(paths.into_iter().next().unwrap_or_default()),
         _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "target")),
     };
     let extended = get_u8(r)? != 0;
@@ -624,6 +626,12 @@ mod tests {
         let back = read_request(&mut buf.as_slice()).unwrap();
         assert!(matches!(&back.target, ShellTarget::Background(p) if p == &PathBuf::from(r"C:\Programas")));
         assert!(back.look.is_none());
+        // the desktop's own empty area (issue 2766) stays itself on the way to the helper
+        let q = Request { target: ShellTarget::Desktop(PathBuf::from(r"C:\Users\a\Desktop")), ..q };
+        let mut buf = Vec::new();
+        write_request(&mut buf, &q).unwrap();
+        let back = read_request(&mut buf.as_slice()).unwrap();
+        assert!(matches!(&back.target, ShellTarget::Desktop(p) if p == &PathBuf::from(r"C:\Users\a\Desktop")));
 
         let p = Painted {
             id: 126,
