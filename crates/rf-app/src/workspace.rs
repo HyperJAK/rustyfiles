@@ -4397,6 +4397,14 @@ impl Workspace {
     /// The strip of tabs across the title bar (issue 1790: not built while the tabs stand in the column at the left).
     fn render_top_tab_strip(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let popups_open = self.popups_open(cx);
+        // Maximized: the strip above the tabs is theirs (Settings > "Tabs reach the top of the screen"), so the pointer thrown to the top
+        // edge lands on a tab, as in browsers. How high that strip is: the row's height less the tab and the 2 px under it.
+        let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
+        let row_h = f32::from(theme::titlebar_h());
+        // Otherwise the strip of tabs is only as high as its tabs, so the band above them drags the window: the strip blocks the
+        // title bar's drag area wherever it is, and it was always the row's full height, so the switch off changed nothing and a
+        // full strip left nowhere to drag the window (issue 1529).
+        let strip_h: f32 = if self.tab_lens { 32. } else { 30. };
         let mut tabs = h_flex()
             .id("tabs")
             // (a screen reader reads the strip as a tab list, its tabs as tabs, the active one selected)
@@ -4405,7 +4413,7 @@ impl Workspace {
             // content-sized, shrinks (and scrolls) only when there is not enough room
             .flex_shrink(1.)
             .min_w_0()
-            .h_full()
+            .map(|d| if reach_top { d.h_full() } else { d.h(px(strip_h.min(row_h))) })
             .items_end()
             .gap_1()
             .pl_1()
@@ -4437,7 +4445,8 @@ impl Workspace {
             })
             .collect();
         let pinned_total: f32 = self.tabs.iter().zip(&pinned_ws).filter(|(t, _)| t.pinned).map(|(_, w)| w + 4.).sum();
-        let strip = (self.viewport_w - 150. - TITLEBAR_LEAD - 40. - pinned_total).max(120.);
+        // (TITLEBAR_DRAG_MIN: the place kept free after the "+" to drag the window by, issue 1529)
+        let strip = (self.viewport_w - 150. - TITLEBAR_LEAD - 40. - TITLEBAR_DRAG_MIN - pinned_total).max(120.);
         let n = (self.tabs.len() - pinned_n).max(1) as f32;
         let tab_w = ((strip - 4.) / n - 4.).clamp(TAB_MIN_W, TAB_MAX_W);
         // Settings > Appearance > "Tabs as wide as their names" (issue 119): each tab its measured name plus its icon and buttons, within
@@ -4455,10 +4464,6 @@ impl Workspace {
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         // Windows' pictures on the tabs whenever the sidebar shows them, so a tab matches its folder there (issue 1211)
         let windows_icons = windows_theme || cx.global::<crate::settings::Settings>().sidebar_windows_icons;
-        // Maximized: the strip above the tabs is theirs (Settings > "Tabs reach the top of the screen"), so the pointer thrown to the top
-        // edge lands on a tab, as in browsers. How high that strip is: the row's height less the tab and the 2 px under it.
-        let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
-        let row_h = f32::from(theme::titlebar_h());
         // tabs of folders with the same name: each gets a folder above it that tells them apart (issue 243)
         let hints = tab_hints(&self.tabs.iter().map(|t| t.view().read(cx).location().path().map(Path::to_path_buf)).collect::<Vec<_>>());
         let mut rendered_tab_widths = Vec::with_capacity(self.tabs.len());
@@ -4931,7 +4936,10 @@ impl Workspace {
                     )
                     .children(session_label)
                     .children(tabs)
-                    .children(new_tab),
+                    .children(new_tab)
+                    // A full strip of tabs took the whole row, and a press anywhere on it is a tab's: there was nowhere left to drag the
+                    // window by (issue 1529). This much after the "+" stays the title bar's (the strip shrinks and scrolls instead).
+                    .when(!vertical_tabs, |r| r.child(div().flex_shrink_0().w(px(TITLEBAR_DRAG_MIN)).h_full())),
             )
     }
 
@@ -8547,6 +8555,8 @@ fn format_selection_status(
 
 /// Title bar: width of the leading corner button, tab width range.
 const TITLEBAR_LEAD: f32 = 32.;
+/// The width at the right of the tab strip that is always free for dragging the window (issue 1529), as browsers keep.
+const TITLEBAR_DRAG_MIN: f32 = 40.;
 /// New tab: the "+" box grows to a tab, then the next "+" slides out from behind it.
 const TAB_ANIM_MS: u64 = 200;
 const PLUS_ANIM_MS: u64 = 160;
