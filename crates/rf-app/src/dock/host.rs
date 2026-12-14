@@ -51,8 +51,10 @@ use super::plan;
 use super::right::RightIsland;
 use crate::settings::Settings;
 
-/// How often the islands look at the brightness behind their glass: no faster than four times a second.
-const TONE_EVERY: Duration = Duration::from_millis(250);
+/// How often the islands look at the brightness behind their glass. A look is a lookup of the value the engine keeps, nothing is
+/// measured for it. (issue 2118: at four times a second, up to a quarter of a second passed before the glass started to turn after a
+/// switch from a white page to a black one, and with the 300 ms ease the bar stayed the wrong colour for about half a second)
+const TONE_EVERY: Duration = Duration::from_millis(100);
 
 /// How often a full-screen program on a secondary monitor is looked for (the home dock's is the system watcher's, which looks as often).
 const SECONDARY_FULLSCREEN_EVERY: Duration = Duration::from_millis(500);
@@ -3061,7 +3063,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     })
     .detach();
 
-    // The brightness behind each glass, four times a second: the engine measures it at its draws and keeps the last value per window;
+    // The brightness behind each glass, ten times a second: the engine measures it at its draws and keeps the last value per window;
     // here an island only looks at it. Nothing is drawn unless an island's foreground has to turn.
     cx.spawn(async move |cx| {
         loop {
