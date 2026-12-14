@@ -9,7 +9,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetCompressedFileSizeW, GetDiskFreeSpaceW, GetVolumeInformationW, GetVolumePathNameW,
     INVALID_FILE_SIZE, OPEN_EXISTING, SetFileAttributesW,
 };
-use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_FRIENDLYDOCNAME, AssocQueryStringW};
+use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_EXECUTABLE, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_FRIENDLYDOCNAME, AssocQueryStringW};
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::wide::{from_wide, wide};
@@ -87,6 +87,18 @@ fn cluster_size(path: &Path) -> Option<u64> {
 /// Friendly name of the default app for the file's type.
 pub fn opens_with(path: &Path) -> Option<String> {
     assoc_string(path, ASSOCSTR_FRIENDLYAPPNAME, w!("open"))
+}
+
+/// Whether Windows' default for the file's type is a program of the user's own (7-Zip, WinRAR), not Windows' shell or rustyfiles: the
+/// program its `open` command runs. A type a shell extension opens (Windows' own zip folders) has no such program.
+pub fn opens_in_own_program(path: &Path) -> bool {
+    assoc_string(path, ASSOCSTR_EXECUTABLE, w!("open")).is_some_and(|exe| is_own_program(&exe))
+}
+
+/// `exe` (a path or a file name) is a program other than Windows' shell hosts and rustyfiles. Pure.
+pub fn is_own_program(exe: &str) -> bool {
+    let name = exe.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    !name.is_empty() && !["explorer.exe", "rundll32.exe", "dllhost.exe", "rustyfiles.exe", "openwith.exe"].contains(&name.as_str())
 }
 
 /// The name Windows gives the file type. Explorer shows this name in Properties.
@@ -332,6 +344,18 @@ pub fn share_of(dir: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1655: 7-Zip chosen for archives is the user's program; Windows' zip folders and rustyfiles are not.
+    #[test]
+    fn an_archive_program_of_the_users_own_is_told_from_the_shell() {
+        use super::is_own_program;
+        assert!(is_own_program(r"C:\Program Files\7-Zip\7zFM.exe"));
+        assert!(is_own_program("WinRAR.exe"));
+        assert!(!is_own_program(r"C:\Windows\explorer.exe"));
+        assert!(!is_own_program(r"C:\Windows\System32\rundll32.exe"));
+        assert!(!is_own_program(r"C:\Users\me\AppData\Local\rustyfiles\current\RustyFiles.exe"));
+        assert!(!is_own_program(""));
+    }
+
     /// A stream written to a file is listed with its size; the file's own content is not.
     #[test]
     fn named_streams_are_listed() {

@@ -1782,6 +1782,9 @@ pub struct Settings {
     pub address_real_names: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
+    /// With `browse_archives`: an archive whose type the user gave to a program of their own in Windows (7-Zip, WinRAR) opens in that
+    /// program on a double click instead of like a folder (issue 1655). Off by default.
+    pub archives_follow_default_app: bool,
     /// Where an archive opened like a folder goes (Discord, 2026-11-20: "an option/toggle to make zips open separately from the
     /// normal window").
     pub archives_open_in: ArchiveOpen,
@@ -2538,6 +2541,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            archives_follow_default_app: false,
             mount_disk_images: false,
             archive_thumbnails: false,
             quick_compress: QuickCompress::Zip,

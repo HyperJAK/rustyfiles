@@ -3545,5 +3545,8 @@ pub const EN: &[(&str, &str)] = &[
     // Downloaded files open alone in Windows' apps (issue 2128)
     ("İndirilmiş dosyalar yalnız açılsın", "Open downloaded files on their own"),
     ("İnternetten indirilmiş bir dosya ya da Windows'un İnternet bölgesine koyduğu bir paylaşımdaki dosya (IP adresiyle açılan bir NAS gibi) uygulamaya tek başına gider: \"Bu güvenilir bir kaynaktan mı?\" sorusu gelmez, Önceki ve Sonraki o dosyada kalır. Diğer dosyalar klasörde gezinmeye devam eder.", "A file downloaded from the Internet, or one on a share Windows puts in the Internet zone (such as a NAS opened by its IP address), goes to the app on its own: Windows doesn't ask \"Is this from a trusted source?\", and Previous and Next stay on that file. Other files still walk the folder."),
+    // Archives with a default program of their own (issue 1655)
+    ("Varsayılan programı olan arşivler o programla açılsın", "Open archives in their default program"),
+    ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
 ];
 

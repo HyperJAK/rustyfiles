@@ -4944,6 +4944,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     if s.browse_archives {
         use crate::settings::ArchiveOpen as A;
+        // (issue 1655: the program the user chose for archives in Windows had no say in a double click here)
+        v.push(card(
+            p,
+            L::ExternalLink,
+            t!("Varsayılan programı olan arşivler o programla açılsın"),
+            Some(t!("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.")),
+            sw("archives-default-app", p, s.archives_follow_default_app, |s, v| s.archives_follow_default_app = v),
+        ));
         v.push(card(
             p,
             L::AppWindow,
