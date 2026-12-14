@@ -3571,5 +3571,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Dil listesinde Arapça, İbranice ve Farsça da görünür. Pencere henüz soldan sağa çizilir: karışık metinlerin sırası ve uzun metinlerin satırları bozuk görünebilir", "Arabic, Hebrew and Persian appear in the language list too. The window is still drawn left to right: mixed texts can come out in the wrong order and long texts can lose their lines"),
     ("İnce yazı", "Thinner text"),
     ("Yazıları yazı tipinin normal kalınlığından bir adım ince çizer", "Draws text a step lighter than the font's regular weight"),
+    ("Erişim reddedilen klasörde Devam düğmesi", "Continue button on folders that deny access"),
+    ("Yerel bir klasör açılamadığında, yönetici onayıyla hesabınıza o klasörü ve içindekileri okuma izni verir; klasörün izinleri kalıcı olarak değişir", "When a local folder can't be opened, gives your account read access to it and its contents with administrator approval; the folder's permissions change permanently"),
+    ("Windows yönetici onayı isteyecek ve hesabınıza bu klasörü ve içindekileri okuma izni verecek. Klasörün izinleri kalıcı olarak değişir.", "Windows will ask for administrator approval and give your account read access to this folder and its contents. The folder's permissions change permanently."),
+    ("Bu klasöre kalıcı erişim verilsin mi?", "Permanently get access to this folder?"),
+    ("Klasöre erişim verilemedi", "Couldn't get access to the folder"),
 ];
 

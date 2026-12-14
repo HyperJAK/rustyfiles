@@ -1795,6 +1795,10 @@ pub struct Settings {
     /// Down and Up in the address bar's list of folders also put the highlighted folder's path into the box, as Explorer does, so
     /// that a `\` typed next goes one level deeper (issue 2196). Off: the arrows only move the highlight; Tab takes the folder.
     pub address_arrows_fill: bool,
+    /// A local folder that answers Access denied offers "Continue", which, after a question and Windows' UAC prompt, gives the
+    /// signed-in account read access to it and what it holds, as File Explorer does for a profile folder on another drive (issue
+    /// 2723). Off: the folder only says it could not be opened.
+    pub offer_folder_access: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
     /// With `browse_archives`: an archive whose type the user gave to a program of their own in Windows (7-Zip, WinRAR) opens in that
@@ -2570,6 +2574,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             address_arrows_fill: false,
+            offer_folder_access: false,
             browse_archives: true,
             archives_follow_default_app: false,
             mount_disk_images: false,

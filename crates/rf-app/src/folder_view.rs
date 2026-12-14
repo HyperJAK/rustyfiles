@@ -2657,6 +2657,26 @@ impl FolderView {
         .detach();
     }
 
+    /// "Continue" on a local folder that answered Access denied (issue 2723): asks first, saying that the folder's permissions
+    /// change for good, then Windows asks too (UAC); the signed-in account gets read access to the folder and what it holds, and
+    /// the folder is read again.
+    fn grant_folder_access(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let msg = t!("Windows yönetici onayı isteyecek ve hesabınıza bu klasörü ve içindekileri okuma izni verecek. Klasörün izinleri kalıcı olarak değişir.").to_string();
+        let rx = crate::prompt::ask(t!("Bu klasöre kalıcı erişim verilsin mi?"), format!("{}\n\n{msg}", dir.display()), window, cx);
+        cx.spawn(async move |this, cx| {
+            if !rx.await.unwrap_or(false) {
+                return;
+            }
+            let outcome = cx.background_spawn(async move { rf_win::grant_access::grant_read(&dir) }).await;
+            let _ = this.update(cx, |v, cx| match outcome {
+                rf_win::grant_access::Outcome::Declined => {}
+                rf_win::grant_access::Outcome::Done => v.refresh(cx),
+                rf_win::grant_access::Outcome::Failed => v.show_error(t!("Klasöre erişim verilemedi").to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
     /// Shows `text` where the folder's items would be, as a listing that failed shows its error.
     pub(crate) fn show_error(&mut self, text: String, cx: &mut Context<Self>) {
         self.error = Some(text);
@@ -9512,7 +9532,30 @@ impl FolderView {
         // Details and Grid get a scrollbar over the list (Columns has one list per column).
         let mut list_body = false;
         let body: AnyElement = if let Some(err) = &self.error {
-            empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element()
+            // (issue 2723: a local folder that shuts this account out offers File Explorer's "Continue", with its own switch)
+            let grant = (cx.global::<crate::settings::Settings>().offer_folder_access
+                && *err == rf_win::listing::ListError::AccessDenied.to_string())
+            .then(|| self.location().path().filter(|d| rf_win::grant_access::is_drive_path(d)).map(Path::to_path_buf))
+            .flatten();
+            match grant {
+                Some(dir) => empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı"))
+                    .child(
+                        div()
+                            .id("grant-folder-access")
+                            .mt_2()
+                            .px_4()
+                            .py_1()
+                            .rounded(px(4.))
+                            .bg(p.accent)
+                            .text_color(p.accent_text)
+                            .cursor_pointer()
+                            .hover(|d| d.opacity(0.9))
+                            .child(t!("Devam"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.grant_folder_access(dir.clone(), window, cx))),
+                    )
+                    .into_any_element(),
+                None => empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element(),
+            }
         } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD {
             let text = self.search_stage.map_or_else(|| t!("Yükleniyor…").to_string(), |s| s.text().to_string());
             empty_state(p, L::LoaderCircle, text, "").into_any_element()
@@ -11635,7 +11678,7 @@ fn same_root(root: &Path, path: &Path) -> bool {
     r.len() == 2 && r.ends_with(':') && r == norm(path)
 }
 
-fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> impl IntoElement {
+fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> Div {
     v_flex()
         .flex_1()
         .size_full()

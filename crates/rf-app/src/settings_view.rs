@@ -4974,6 +4974,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi")),
         sw("addr-arrows-fill", p, s.address_arrows_fill, |s, v| s.address_arrows_fill = v),
     ));
+    // (issue 2723: File Explorer's "Continue" for a folder whose permissions shut this account out)
+    v.push(card(
+        p,
+        L::ShieldCheck,
+        t!("Erişim reddedilen klasörde Devam düğmesi"),
+        Some(t!("Yerel bir klasör açılamadığında, yönetici onayıyla hesabınıza o klasörü ve içindekileri okuma izni verir; klasörün izinleri kalıcı olarak değişir")),
+        sw("offer-folder-access", p, s.offer_folder_access, |s, v| s.offer_folder_access = v),
+    ));
     part_at(v.len(), Sub::FilesArchives);
     v.push(card(
         p,
