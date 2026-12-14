@@ -7583,6 +7583,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-startup"
+version = "1.2.1"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rf-win"
 version = "1.2.2"
 dependencies = [
@@ -7608,6 +7615,7 @@ dependencies = [
  "rf-core",
  "rf-glass",
  "rf-shellguard",
+ "rf-startup",
  "roxmltree 0.20.0",
  "russh",
  "russh-sftp",
