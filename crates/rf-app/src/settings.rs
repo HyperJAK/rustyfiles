@@ -1547,6 +1547,9 @@ pub struct Settings {
     pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
+    /// Settings › Appearance › "Thinner text" (issue 2503): every window's text a step lighter than the font's regular weight, for
+    /// text that reads too bold. Off by default.
+    pub light_text: bool,
     /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
     #[serde(skip_serializing_if = "is_hundred")]
@@ -2462,6 +2465,7 @@ impl Default for Settings {
             cursor_blur_hide: rf_win::cursor_blur::Params::default().hide,
             cursor_shake: false,
             font: None,
+            light_text: false,
             text_percent: 100,
             seasonal_decor: false,
             seasonal_notice: String::new(),
@@ -2856,6 +2860,13 @@ pub fn explorer_text_px() -> Pixels {
 /// Settings › "Compact menus", with the Windows look on: read by the menus' measures, where there is no `App` at hand.
 pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
+}
+
+/// Settings › Appearance › "Thinner text" (issue 2503: "the font is a bit bold"): the weight the windows' texts are drawn at when it
+/// is on, else `None` and the font's regular weight. 350 is Segoe UI's Semilight; a font without such a weight takes its nearest
+/// lighter one (Light), so a label that asks for its own weight (semibold headings) keeps it.
+pub fn ui_font_weight(cx: &App) -> Option<gpui_kit::FontWeight> {
+    cx.global::<Settings>().light_text.then_some(gpui_kit::FontWeight(350.))
 }
 
 /// Settings › Appearance › "Text size" as the base size (rem) of a window: the popup menus and lists open windows of their own, which

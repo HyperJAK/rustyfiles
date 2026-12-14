@@ -1274,6 +1274,7 @@ impl Render for LevelView {
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             .text_color(p.text)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.menu.update(cx, |m, cx| m.on_key(ev, window, cx));

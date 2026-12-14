@@ -3569,5 +3569,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kenar çubuğu pencerenin sol kenarı yerine sağ kenarında durur; pencerenin geri kalanı yerinde kalır", "The sidebar stands at the window's right edge instead of its left; the rest of the window stays where it is"),
     ("Sağdan sola yazılan diller (deneysel)", "Right-to-left languages (experimental)"),
     ("Dil listesinde Arapça, İbranice ve Farsça da görünür. Pencere henüz soldan sağa çizilir: karışık metinlerin sırası ve uzun metinlerin satırları bozuk görünebilir", "Arabic, Hebrew and Persian appear in the language list too. The window is still drawn left to right: mixed texts can come out in the wrong order and long texts can lose their lines"),
+    ("İnce yazı", "Thinner text"),
+    ("Yazıları yazı tipinin normal kalınlığından bir adım ince çizer", "Draws text a step lighter than the font's regular weight"),
 ];
 

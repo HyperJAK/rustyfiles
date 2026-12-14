@@ -557,6 +557,7 @@ impl Render for SelectView {
             .when_some(fill, |d, f| d.bg(f))
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             .text_color(p.text)
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))

@@ -3869,6 +3869,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     )));
+    // (issue 2503: text that reads too bold, a step lighter)
+    v.push((ag(AppearanceGroup::Text), card(
+        p,
+        L::Type,
+        t!("İnce yazı"),
+        Some(t!("Yazıları yazı tipinin normal kalınlığından bir adım ince çizer")),
+        sw("light-text", p, s.light_text, |s, v| s.light_text = v),
+    )));
     // the text size (issue 89): smaller for a low-resolution screen, larger to read more easily
     v.push((ag(AppearanceGroup::Text), card(
         p,

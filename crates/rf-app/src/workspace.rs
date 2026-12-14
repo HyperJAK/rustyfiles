@@ -10629,6 +10629,8 @@ impl Render for Workspace {
 
         v_flex()
             .id("workspace")
+            // (issue 2503: Settings › Appearance › "Thinner text", for text that reads too bold; menus and lists set it themselves)
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
