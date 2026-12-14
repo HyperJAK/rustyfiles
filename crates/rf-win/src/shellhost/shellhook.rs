@@ -105,26 +105,12 @@ pub fn set_min_targets(island: u32, targets: Vec<(isize, [i32; 4])>) {
     }
 }
 
-/// Where a window that no island lists yet minimizes to, per island: the last app icon (or the middle of the glass when there is
-/// none). (issue 2759: an island that is out of sight, auto-hide having put it away, draws no frames and so never hears of the windows
-/// opened since; those windows faded out instead of flying to the dock.)
-static MIN_FALLBACKS: std::sync::Mutex<Vec<(u32, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
-
-/// The island `island` says where a window it does not list yet should go (`None`: nowhere, it is gone).
-pub fn set_min_fallback(island: u32, place: Option<[i32; 4]>) {
-    let mut all = MIN_FALLBACKS.lock().unwrap_or_else(|p| p.into_inner());
-    all.retain(|(i, _)| *i != island);
-    if let Some(r) = place {
-        all.push((island, r));
-    }
-}
-
-/// The place a window minimizes to on the dock: [`min_target`]; else the icon of another window of the same program
-/// (`same_app`), which a hidden island does not see the new window of (issue 2759); else the fallback place of the island on the
-/// window's monitor. `None`: no island to fly to.
+/// The place a window minimizes to on the dock: [`min_target`]; else the place told for another window of the same program
+/// (`same_app`). `None`: no island to fly to. (issue 2759: an island that auto-hide put away draws no frames, so a window opened
+/// meanwhile is not told yet; it follows its program's other windows: an empty place while the dock is away, which drops the flight
+/// as upstream's fix wants, the program's icon once the dock is back.)
 pub fn dock_min_target(
     all: &[(u32, Vec<(isize, [i32; 4])>)],
-    fallbacks: &[(u32, [i32; 4])],
     hwnd: isize,
     same_app: &dyn Fn(isize) -> bool,
     on_windows_monitor: &dyn Fn(&[i32; 4]) -> bool,
@@ -133,10 +119,7 @@ pub fn dock_min_target(
         return Some(r);
     }
     let kin: Vec<[i32; 4]> = all.iter().flat_map(|(_, list)| list.iter()).filter(|(h, _)| *h != hwnd && same_app(*h)).map(|(_, r)| *r).collect();
-    if let Some(r) = kin.iter().find(|r| on_windows_monitor(r)).or(kin.first()) {
-        return Some(*r);
-    }
-    fallbacks.iter().map(|(_, r)| *r).find(|r| on_windows_monitor(r))
+    kin.iter().find(|r| on_windows_monitor(r)).or(kin.first()).copied()
 }
 
 /// Where the dock would fly window `hwnd` to (see [`dock_min_target`]), screen px. For the shell hooks of this process.
@@ -155,8 +138,7 @@ pub(crate) fn dock_min_rect(hwnd: windows::Win32::Foundation::HWND) -> Option<[i
         let mine = pid_of(hwnd);
         let same_app = |h: isize| mine != 0 && pid_of(HWND(h as *mut _)) == mine;
         let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
-        let fallbacks = MIN_FALLBACKS.lock().unwrap_or_else(|p| p.into_inner());
-        dock_min_target(&all, &fallbacks, hwnd.0 as isize, &same_app, &same)
+        dock_min_target(&all, hwnd.0 as isize, &same_app, &same)
     }
 }
 
@@ -514,21 +496,20 @@ mod min_target_tests {
     }
 
     #[test]
-    fn a_window_no_island_lists_yet_flies_to_its_programs_icon_or_the_dock() {
+    fn a_window_no_island_lists_yet_flies_to_its_programs_icon() {
         use super::dock_min_target;
         let home = [900, 1366, 960, 1448];
         let all = vec![(0u32, vec![(11isize, home)])];
-        let fallbacks = vec![(0u32, [1200, 1366, 1260, 1448])];
         let on_home = |r: &[i32; 4]| r[0] < 2560;
-        let on_second = |r: &[i32; 4]| r[0] >= 2560;
         // listed: its own icon
-        assert_eq!(dock_min_target(&all, &fallbacks, 11, &|_| false, &on_home), Some(home));
-        // (issue 2759) a new window of the same program: that program's icon
-        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|h| h == 11, &on_home), Some(home));
-        // a new program: the island's place for it on the window's monitor
-        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|_| false, &on_home), Some([1200, 1366, 1260, 1448]));
-        // no island on that monitor: not ours to place
-        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|_| false, &on_second), None);
+        assert_eq!(dock_min_target(&all, 11, &|_| false, &on_home), Some(home));
+        // (issue 2759) a new window of the same program: that program's place
+        assert_eq!(dock_min_target(&all, 42, &|h| h == 11, &on_home), Some(home));
+        // a new program: not ours to place
+        assert_eq!(dock_min_target(&all, 42, &|_| false, &on_home), None);
+        // (issue 2759) while the dock is away its windows are told an empty place: a new window of theirs gets it too
+        let away = vec![(0u32, vec![(11isize, [0; 4])])];
+        assert_eq!(dock_min_target(&away, 42, &|h| h == 11, &on_home), Some([0; 4]));
     }
 
     #[test]

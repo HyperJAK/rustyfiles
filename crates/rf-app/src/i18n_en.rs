@@ -2724,6 +2724,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Açıkken, büyütülmüş bir pencere varken fare orta adaya gelse bile dock tam yüksekliğe dönmez. Simge büyütme ayarı etkilenmez.", "When on, the dock does not return to full height when the pointer reaches the middle island while a window is maximized. Icon magnification remains controlled by its own setting."),
     ("Ekran alıntısı", "Screen snip"),
     ("Her alıntıyı Resimler içindeki Ekran Görüntüleri klasörüne kaydet", "Save every snip to Pictures > Screenshots"),
+    ("Alıntı alınınca ses çal", "Play a sound when a snip is taken"),
+    ("Bir alan seçip bırakınca kısa, yumuşak bir ses duyulur.", "A short, soft sound plays when you let go of the area you chose."),
     ("Kapalıyken alıntı yalnızca panoya kopyalanır; bildirimdeki Kaydet düğmesi onu elle kaydeder. Açıkken her alıntı ayrıca Ekran alıntısı YYYY-AA-GG SSddss.png adıyla kaydedilir. Ekran alıntısı Explorer çalışmıyorken Win+Shift+S ile (Windows tuşu anahtarı açıkken), Dock'un denetim merkezindeki düğmeyle ya da rustyfiles.exe --snip ile başlar.", "When off, a snip is only copied to the clipboard; the Save button in the notice saves it by hand. When on, every snip is also saved as Screen snip YYYY-MM-DD HHmmss.png. The snip starts with Win+Shift+S while Explorer is not running (with the Windows key switch on), with the button in the dock's control centre, or with rustyfiles.exe --snip."),
     ("Panoya kopyalandı", "Copied to the clipboard"),
     ("Panoya kopyalandı ve kaydedildi", "Copied to the clipboard and saved"),
@@ -3575,8 +3577,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.", "When on, an app that asks for attention shows a large red badge over its icon's corner instead of the small dot, and the badge the app puts on its icon moves to the top-right corner."),
     ("Çift bölmede etkin bölmenin çerçevesi", "Frame the active pane in dual pane"),
     ("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir", "The active pane gets a frame in the accent colour and a light glow; off, only the thin line along its top shows it"),
-    ("Adres önerisi oklarla kutuya yazılsın", "Arrow keys fill in the address suggestion"),
-    ("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi", "Down and Up put the path of the folder highlighted in the suggestions into the address bar; type \\ next to go one level deeper, as in File Explorer"),
     ("Kenar çubuğu sağda", "Sidebar on the right"),
     ("Kenar çubuğu pencerenin sol kenarı yerine sağ kenarında durur; pencerenin geri kalanı yerinde kalır", "The sidebar stands at the window's right edge instead of its left; the rest of the window stays where it is"),
     ("Sağdan sola yazılan diller (deneysel)", "Right-to-left languages (experimental)"),
@@ -3600,5 +3600,10 @@ pub const EN: &[(&str, &str)] = &[
     // No rim on the glass of a window that fills the screen (issue 2755)
     ("Ekranı kaplayan pencerede kenar kırılması olmasın", "No edge refraction on a window that fills the screen"),
     ("Büyütülmüş ya da tam ekran bir pencerenin camı kenarlarında bükülmez, ışık ve gölge çizgisi almaz; kenarlar ekranın kenarında düz kalır.", "The glass of a maximized or full-screen window doesn't bend at its edges and gets no light or shade line there; the edges stay flat against the screen's edges."),
+    // The snip's toolbar tooltips (the redesign of the screen snip)
+    ("Sürükleyerek bir bölge seç", "Drag to choose a region"),
+    ("Bir pencere seç", "Choose a window"),
+    ("Tüm ekranı al", "Capture the whole screen"),
+    ("Esc ile vazgeç", "Press Esc to cancel"),
 ];
 

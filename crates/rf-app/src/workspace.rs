@@ -4266,19 +4266,6 @@ impl Workspace {
         }
     }
 
-    /// Settings › "arrows fill the address": the highlighted folder's path goes into the box, caret at its end, as Explorer's arrows do
-    /// (issue 2196: "press the down key and it completes ... continue to go deeper with fewer keystrokes"). `set_value` sends no
-    /// change, so the list and its highlight stay until the next key typed asks for the folders under it. Not for the aliases' list,
-    /// whose rows stand for an `@name` typed.
-    fn fill_highlighted_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cx.global::<crate::settings::Settings>().address_arrows_fill || self.address.read(cx).value().trim_start().starts_with(crate::aliases::PREFIX) {
-            return;
-        }
-        if let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)).cloned() {
-            self.address.update(cx, |s, cx| s.set_value(p.to_string_lossy().into_owned(), window, cx));
-        }
-    }
-
     /// Up/Down move the highlight; Escape closes the list, and with no list open leaves the box: the path shows again and the
     /// keyboard goes back to the page (issue 440: on Home nothing let the box go).
     fn address_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4296,15 +4283,20 @@ impl Workspace {
         }
         let n = self.addr_suggest.len();
         match ev.keystroke.key.as_str() {
-            "down" => {
-                self.addr_sel = Some(self.addr_sel.map_or(0, |i| (i + 1) % n));
-                self.fill_highlighted_suggestion(window, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "up" => {
-                self.addr_sel = Some(self.addr_sel.map_or(n - 1, |i| (i + n - 1) % n));
-                self.fill_highlighted_suggestion(window, cx);
+            "down" | "up" => {
+                self.addr_sel = Some(match (ev.keystroke.key.as_str(), self.addr_sel) {
+                    ("down", s) => s.map_or(0, |i| (i + 1) % n),
+                    (_, s) => s.map_or(n - 1, |i| (i + n - 1) % n),
+                });
+                // the highlighted folder goes into the box too, as in Explorer (issue 2196), so
+                // typing "\" next goes on into it; set_value sends no Change, so the list stays.
+                // Not for the aliases' list (issue 2196, ours): its rows stand for the "@name" typed, which
+                // a path in the box would replace, and the rows would lose their names.
+                let alias_mode = self.address.read(cx).value().trim_start().starts_with(crate::aliases::PREFIX);
+                if !alias_mode && let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)) {
+                    let text = p.to_string_lossy().into_owned();
+                    self.address.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -9311,6 +9303,12 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     }
     if rf_win::adb::is_adb(&dest) {
         crate::shell_view::adb_read_only_notice(cx);
+        return;
+    }
+    // Members dragged out of an archive arrive as the copies they were extracted to in TEMP, so the check for a drop into the items'
+    // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
+    // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
+    if crate::archive_view::dragged_members(&sources).is_some_and(|m| rf_win::dnd::is_invalid_drop(&m, &dest)) {
         return;
     }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so

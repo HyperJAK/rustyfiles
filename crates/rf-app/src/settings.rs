@@ -1803,9 +1803,6 @@ pub struct Settings {
     /// The path in the address bar shows the folders' names on the disk (`C:\Users\me\Documents`) instead of the names Windows
     /// translates them to (`C:\Kullanıcılar\me\Belgeler`), as typed or used by programs (issue 442). Off: Explorer's look.
     pub address_real_names: bool,
-    /// Down and Up in the address bar's list of folders also put the highlighted folder's path into the box, as Explorer does, so
-    /// that a `\` typed next goes one level deeper (issue 2196). Off: the arrows only move the highlight; Tab takes the folder.
-    pub address_arrows_fill: bool,
     /// A local folder that answers Access denied offers "Continue", which, after a question and Windows' UAC prompt, gives the
     /// signed-in account read access to it and what it holds, as File Explorer does for a profile folder on another drive (issue
     /// 2723). Off: the folder only says it could not be opened.
@@ -2205,6 +2202,8 @@ pub struct Settings {
     /// Every screen snip is also saved to Pictures\Screenshots without asking (off: it is only copied to the clipboard, and the
     /// notice's Kaydet button saves it by hand). See `snip/`.
     pub snip_autosave: bool,
+    /// A short sound when a snip is taken (off). See `snip/` and `rf_win::sound::shutter`.
+    pub snip_sound: bool,
     /// Set once a build with the one switch has read the file (`dock/parts.rs`, FILES FROM BEFORE). While the file does not have it and
     /// has the dock on, the parts it does not name are held off (see [`Settings::migrate`]); the first save writes it, together with the
     /// held values, so that the hold survives the marker.
@@ -2599,7 +2598,6 @@ impl Default for Settings {
             sidebar_tree_follow: true,
             address_commands: true,
             address_real_names: false,
-            address_arrows_fill: false,
             offer_folder_access: false,
             browse_archives: true,
             archives_follow_default_app: false,
@@ -2743,6 +2741,7 @@ impl Default for Settings {
             shell_volume_keys: true,
             dock_minimize_flight: false,
             snip_autosave: false,
+            snip_sound: false,
             dock_one_switch: false,
             parts_unnamed_in_old_file: Vec::new(),
             desktop_icon_this_pc: Default::default(),
