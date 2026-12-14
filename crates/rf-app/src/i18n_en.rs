@@ -3542,5 +3542,13 @@ pub const EN: &[(&str, &str)] = &[
     // round 3 batch A (shell)
     ("Alt+Tab tam ekran programların üzerinde de açılsın", "Alt+Tab opens over full-screen programs too"),
     ("Açıkken tam ekran bir oyun ya da program öndeyken de Alt+Tab rustyfiles'ın geçiş panelini açar. Kapalıyken orada Windows'un kendi Alt+Tab'ı çalışır; o, bir oyunu tam ekrandan çıkarmayı bilir.", "When on, Alt+Tab opens rustyfiles' switcher while a full-screen game or program is in front too. When off, Windows' own Alt+Tab works there; it knows how to take a game out of full screen."),
+    // Ctrl+Shift+Esc opens HyperTask (issue 2247)
+    ("Ctrl+Shift+Esc HyperTask'ı açsın", "Ctrl+Shift+Esc opens HyperTask"),
+    ("Ctrl+Shift+Esc ve Windows Görev Yöneticisi'nin diğer her başlangıcı, HyperTask kuruluysa onu açar. Windows yönetici izni ister; reddederseniz hiçbir şey değişmez. Başka bir programın değeri (örneğin Process Explorer) üzerine yazılmaz.", "Ctrl+Shift+Esc and every other start of Windows' Task Manager opens HyperTask when it is installed. Windows will ask for administrator permission; if you decline, nothing changes. Another program's value (for example Process Explorer's) is never overwritten."),
+    ("HyperTask artık Ctrl+Shift+Esc ile açılıyor", "HyperTask now opens with Ctrl+Shift+Esc"),
+    ("Windows Görev Yöneticisi geri yüklendi", "Windows' Task Manager is back"),
+    ("Windows'un yönetici izni reddedildi; hiçbir şey değişmedi", "Windows' administrator permission was declined; nothing changed"),
+    ("Görev Yöneticisi başlangıcı başka bir programın: dokunulmadı", "The Task Manager start belongs to another program: it was left alone"),
+    ("HyperTask kurulu değil (Ayarlar › Eklentiler); hiçbir şey değişmedi", "HyperTask is not installed (Settings › Add-ons); nothing changed"),
 ];
 

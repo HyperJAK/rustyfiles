@@ -1779,6 +1779,15 @@ impl Engine {
         let keys: Vec<isize> = self.wins.keys().copied().collect();
         for k in keys {
             if let Err(e) = super::set_affinity(k, true) {
+                // (issue 2336: a short-lived window, a preview or a menu, destroyed after its attach and before the next look: it
+                // is gone, not falling back, and was logged as a warning for every one of them; dropped as `measure_all` drops it)
+                if !unsafe { IsWindow(Some(hwnd_of(k))) }.as_bool() {
+                    log::debug!("glass: window {k:#x} was gone before its capture exclusion");
+                    self.wins.remove(&k);
+                    self.excl.detach(k);
+                    super::forget(k);
+                    continue;
+                }
                 self.fail_window(k, &format!("the window cannot be excluded from screen capture: {e}"));
             }
         }

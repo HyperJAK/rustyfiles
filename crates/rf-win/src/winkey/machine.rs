@@ -53,6 +53,12 @@ pub enum Combo {
     /// Win+Tab: Explorer's Task View, which nothing answers with no Explorer (issue 2731): our window switcher, opened to stay. Taken
     /// only while no Explorer is the shell.
     TaskView,
+    /// Win+A: the quick settings, which nothing answers with no Explorer (issue 2736): our control centre. Taken only while no
+    /// Explorer is the shell.
+    QuickSettings,
+    /// Win+N: the notification centre, which nothing answers with no Explorer (issue 2736): our notification panel. Taken only while
+    /// no Explorer is the shell.
+    Notifications,
 }
 
 pub const VK_E: u32 = 0x45;
@@ -66,6 +72,8 @@ pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
 pub const VK_Q: u32 = 0x51;
 pub const VK_TAB: u32 = 0x09;
+pub const VK_A: u32 = 0x41;
+pub const VK_N: u32 = 0x4E;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
 pub const VK_RSHIFT: u32 = 0xA1;
@@ -88,6 +96,9 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
         VK_SPACE if input_panels => Some(Combo::NextLayout),
         VK_TAB if input_panels => Some(Combo::TaskView),
+        // (Win+A and Win+N with no Explorer, issue 2736)
+        VK_A if input_panels => Some(Combo::QuickSettings),
+        VK_N if input_panels => Some(Combo::Notifications),
         // (Win+Shift+S is the snip: a held Shift keeps it out of here)
         VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),

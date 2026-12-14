@@ -260,6 +260,12 @@ impl PopupGlass {
         self.machine.fallback()
     }
 
+    /// The engine was given the window less than `grace` ago and has neither drawn nor failed yet: a popup that would rather show
+    /// nothing for a moment than its plain fill and then the glass over it (issue 2147: the Start panel flickered on every open).
+    pub fn still_starting(&self, grace: Duration) -> bool {
+        self.attached && !self.gave_up && self.machine.phase == Phase::Starting && self.started.elapsed() < grace
+    }
+
     /// Nothing more to watch (the glass failed for good).
     pub fn done(&self) -> bool {
         self.gave_up
