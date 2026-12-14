@@ -4619,6 +4619,13 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
         }
 }
 
+/// Adaptive layout's rule: at least four files of which half or more are pictures and videos, or files that are all pictures and
+/// videos however few (issue 1508: a folder of two or three photos stayed a list, under the four-file minimum meant for mixed
+/// folders).
+fn adaptive_wants_grid(files: usize, media: usize) -> bool {
+    (files >= 4 && media * 2 >= files) || (files > 0 && media == files)
+}
+
 fn known_kind(p: &std::path::Path) -> Option<KnownKind> {
     use rf_win::known::KnownFolder;
     static PATHS: std::sync::OnceLock<Vec<(std::path::PathBuf, KnownKind)>> = std::sync::OnceLock::new();
@@ -4651,7 +4658,7 @@ impl FolderView {
             .iter()
             .filter(|e| matches!(icons::category(e), icons::Category::Image | icons::Category::Video))
             .count();
-        if files.len() >= 4 && media * 2 >= files.len() {
+        if adaptive_wants_grid(files.len(), media) {
             self.view_mode = ViewMode::Grid;
             self.grid_style = GridStyle::Tiles;
         }
@@ -12454,6 +12461,18 @@ mod marquee_tests {
         assert!(marquee_scroll_speed(200.) > marquee_scroll_speed(30.));
         assert_eq!(marquee_scroll_speed(1.), 240.);
         assert_eq!(marquee_scroll_speed(-5000.), -3000.);
+    }
+}
+
+#[cfg(test)]
+mod adaptive_tests {
+    #[test]
+    fn a_few_photos_alone_make_a_grid_and_a_few_in_a_mix_do_not() {
+        use super::adaptive_wants_grid as grid;
+        assert!(grid(2, 2) && grid(3, 3), "only pictures, however few");
+        assert!(!grid(3, 2), "a few files, not all pictures");
+        assert!(grid(4, 2) && !grid(5, 2), "mixed folders as before");
+        assert!(!grid(0, 0), "no files");
     }
 }
 
