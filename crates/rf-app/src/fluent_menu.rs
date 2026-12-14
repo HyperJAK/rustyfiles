@@ -586,6 +586,8 @@ pub struct MenuView {
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
     scrolls: RefCell<Vec<ScrollHandle>>,
+    /// The popup's windows are not opened until the lazy items `key` arrive, or [`WAIT_AT_MOST`] has passed ([`show_context_waiting`]).
+    waiting: Option<&'static str>,
 }
 
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
@@ -660,6 +662,35 @@ pub fn show_context_holding(menu: Menu, pos: Point<Pixels>, hold: &'static str, 
     show_ex(menu, pos, None, explorer_context, false, Some(hold), 0., window, cx)
 }
 
+thread_local! {
+    /// Set by [`show_context_waiting`] for the menu `show_ex` opens next.
+    static WAIT_NEXT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// How long [`show_context_waiting`] keeps the menu's windows back at most.
+const WAIT_AT_MOST: Duration = Duration::from_millis(500);
+
+/// [`show_context`] whose windows open only once the lazy items `key` have come (or after [`WAIT_AT_MOST`]): with the shell's
+/// commands listed in the menu itself, the menu opened short and then grew as they arrived, with a flicker (issue 1998).
+pub fn show_context_waiting(menu: Menu, pos: Point<Pixels>, key: &'static str, window: &mut Window, cx: &mut App) -> Entity<MenuView> {
+    WAIT_NEXT.with(|w| w.set(Some(key)));
+    let view = show_context(menu, pos, window, cx);
+    WAIT_NEXT.with(|w| w.set(None));
+    if view.read(cx).waiting.is_some() {
+        let weak = view.downgrade();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(WAIT_AT_MOST).await;
+            let _ = weak.update(cx, |m, cx| {
+                if m.waiting.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    view
+}
+
 /// Opens a file-list context menu with the original app icons.
 pub fn show_context_original_icons(menu: Menu, pos: Point<Pixels>, window: &mut Window, cx: &mut App) -> Entity<MenuView> {
     let explorer_context = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
@@ -719,6 +750,7 @@ fn show_ex(
         min_w,
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
+        waiting: WAIT_NEXT.with(|w| w.take()).filter(|_| !in_window_menus()),
     });
     if let Some(key) = hold {
         view.update(cx, |m, _| m.hold_back(key));
@@ -1047,6 +1079,10 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
 /// Opens / rebuilds / closes level windows to match the menu state. False if the root popup
 /// could not be created.
 fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
+    // (kept back until its lazy items come: nothing to open yet, and nothing has failed)
+    if view.read(cx).waiting.is_some() {
+        return view.read(cx).popup.is_some();
+    }
     let (wanted, have, dark, liquid, display, background) = {
         let m = view.read(cx);
         let Some(pp) = &m.popup else { return false };
@@ -1521,6 +1557,10 @@ impl MenuView {
             self.glides.borrow_mut().clear();
         }
         self.pending.insert(key, p);
+        // the items the menu's windows waited for (`show_context_waiting`): they open now, with them
+        if self.waiting == Some(key) {
+            self.waiting = None;
+        }
         // Nothing came for a submenu that has nothing else to show: its row goes, rather than opening on "No other options"
         // (issue 368: "Show more options" with nothing under it)
         if empty {

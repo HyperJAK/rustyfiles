@@ -179,6 +179,10 @@ impl FolderView {
         let inline_more = !cx.global::<crate::settings::Settings>().menu.shell_submenu;
         let menu_view = if !inline_more && demoted.is_empty() && more_was_empty(&more_key) {
             fluent_menu::show_context_holding(menu, window.mouse_position(), "more", window, cx)
+        } else if inline_more {
+            // the shell's commands are rows of this menu: it opens once they are in, at its full height (issue 1998: it opened short
+            // and grew as they came, with a flicker)
+            fluent_menu::show_context_waiting(menu, window.mouse_position(), "more", window, cx)
         } else {
             fluent_menu::show_context(menu, window.mouse_position(), window, cx)
         };
