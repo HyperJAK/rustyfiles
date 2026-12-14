@@ -54,6 +54,8 @@ pub struct RightIsland {
     tray_extra: f32,
     /// Width reserved for the external overlay slot, in logical dock pixels.
     overlay_extra: f32,
+    /// The slot geometry last published on its HWND, avoiding per-frame property writes.
+    overlay_published: Option<(isize, [i32; 4])>,
     /// The keys, once the keyboard is in the tray strip (`tray_strip::focus_strip`). Made when the island first draws a strip: without
     /// one the island tracks no focus at all, so it behaves as it did before the strip existed.
     focus: Option<FocusHandle>,
@@ -162,7 +164,7 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, overlay_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, overlay_extra: 0.0, overlay_published: None, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island.start_overlay_watch(cx);
@@ -1122,8 +1124,14 @@ impl Render for RightIsland {
                     } else {
                         [glass.left + pad, glass.top, glass.left + pad + slot_length, glass.bottom]
                     };
-                    rf_win::dock::island::publish_overlay_slot(hwnd, rect);
+                    if self.overlay_published != Some((hwnd, rect))
+                        && rf_win::dock::island::publish_overlay_slot(hwnd, rect)
+                    {
+                        self.overlay_published = Some((hwnd, rect));
+                    }
                 }
+            } else {
+                self.overlay_published = None;
             }
             Some(
                 div()
@@ -1136,6 +1144,7 @@ impl Render for RightIsland {
             if let Some((_, hwnd)) = super::host::island_window_on(mon, Kind::Right, cx) {
                 rf_win::dock::island::clear_overlay_slot(hwnd);
             }
+            self.overlay_published = None;
             None
         };
 
