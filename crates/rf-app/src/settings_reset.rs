@@ -204,7 +204,7 @@ const FIELD_NAMES: &[&str] = &[
     "select_previous_on_up", "decimal_sizes", "binary_prefixes", "calculate_folder_sizes", 
     "preview_folder_size_on_request", "folder_sizes_on_network", "folder_sizes_everything", 
     "duplicates_min_mb", "folder_size_on_disk", "fast_file_ops", "copy_disk_kinds", "fast_recycle", 
-    "copy_verify", "wsl_drop_zone", "copy_speed_limit", "transfer_progress", "status_clear_hours", 
+    "copy_verify", "wsl_drop_zone", "copy_speed_limit", "transfer_progress", "conflicts_in_dialog", "status_clear_hours", 
     "thumb_cache_mb", "thumb_disk_cache", "thumb_disk_mb", "show_libraries", 
     "sidebar_user_folders", "hd_pinned_top", "hd_own_window", "sidebar_bin_in_list", 
     "sidebar_recycle_place", "recycle_pin_position", "addons_auto_update", "sidebar_drive_space", 
@@ -248,7 +248,7 @@ const FIELDS_ON: &[(Sub, &[&str])] = &[
 
     (Sub::GeneralLanguage, &["binary_prefixes", "date_format", "decimal_sizes", "language", "quick_setup_closed", "startup", "tips_off"]),
     (Sub::GeneralStartup, &["quick_setup_closed", "run_in_background", "startup", "startup_pages", "tips_off"]),
-    (Sub::GeneralOps, &["notify_long_ops", "sound_long_ops", "status_clear_hours", "transfer_progress"]),
+    (Sub::GeneralOps, &["conflicts_in_dialog", "notify_long_ops", "sound_long_ops", "status_clear_hours", "transfer_progress"]),
     (Sub::GeneralBackup, &[]),
     (Sub::GeneralSeasonal, &["seasonal_decor"]),
     (Sub::AppearanceTheme, &["accent_color", "app_icon", "backdrop", "background_image", "background_opacity", "font", "hg_freeze_behind", "hg_frost", "hg_refraction", "hg_saturation", "hg_surface", "hg_tint", "icon_theme", "icon_theme_pack", "menu_material", "solid_cleartype", "text_percent", "theme", "theme_folder", "tint"]),

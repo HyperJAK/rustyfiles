@@ -1640,6 +1640,9 @@ pub struct Settings {
     pub copy_speed_limit: u32,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
+    /// Names that already exist at a destination are asked about in a window of their own, even where the strip or the card could
+    /// ask (issue 1524: "Statusbar prompt is too small"). Off: the strip or the card asks, as before.
+    pub conflicts_in_dialog: bool,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
     pub status_clear_hours: u32,
     /// The thumbnail cache's limit in MB (the cache is in memory); `None` = the default, 64 MB, and no key in the file.
@@ -2390,6 +2393,7 @@ impl Default for Settings {
             copy_speed_limit: 0,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
+            conflicts_in_dialog: false,
             thumb_cache_mb: None,
             thumb_disk_cache: true,
             thumb_disk_mb: None,

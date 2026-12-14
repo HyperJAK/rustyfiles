@@ -3426,5 +3426,7 @@ pub const EN: &[(&str, &str)] = &[
     ("At", "Discard"),
     ("Önizlemede düzenleme", "Editing in the preview pane"),
     ("Yalnız Markdown ve düz metin", "Markdown and plain text only"),
+    ("Aynı adlı öğeleri pencerede sor", "Ask about existing names in a window"),
+    ("Hedefte aynı adlı öğeler olduğunda soru durum çubuğunda ya da kartta değil, kendi penceresinde sorulur.", "When the destination already has items with the same names, the question opens in a window of its own instead of the status bar or the card."),
 ];
 

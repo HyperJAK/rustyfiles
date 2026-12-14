@@ -821,7 +821,8 @@ fn start_tracked(
             }
             for (list, reply) in asks {
                 cx.update(|cx| {
-                    let mode = cx.global::<crate::settings::Settings>().transfer_progress;
+                    let settings = cx.global::<crate::settings::Settings>();
+                    let (mode, always) = (settings.transfer_progress, settings.conflicts_in_dialog);
                     // Only a browser window draws the strip or the card. Work started on the
                     // desktop would wait for an answer on a surface that is not there. It
                     // asks in the dialog instead. The dialog goes to a browser window when
@@ -832,7 +833,7 @@ fn start_tracked(
                     let asking = from
                         .filter(|o| browsers.iter().any(|b| b.window_id() == o.window_id()))
                         .or_else(|| from.is_none().then(|| browsers.first().copied()).flatten());
-                    if crate::transfer_view::question_in_dialog(mode, asking.is_some()) {
+                    if crate::transfer_view::question_in_dialog(mode, asking.is_some(), always) {
                         crate::conflict_dialog::show_shared(list, reply, asking.or_else(|| browsers.first().copied()).or(from), cx);
                     } else if let Some(w) = asking {
                         // the question is on the strip or the card of that window: it comes forward as the dialog would have brought it

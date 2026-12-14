@@ -68,9 +68,10 @@ pub(crate) fn surface(mode: TransferProgress, status_bar_on: bool, picker: bool)
 /// Whether a conflict question opens its dialog at once. With a strip or a card in the
 /// window the work started from the question is on them. The dialog opens only from the
 /// choose button there. Work started on the desktop has no strip or card to ask on. The
-/// same holds for the Status Center setting and for work with no asking window at all.
-pub(crate) fn question_in_dialog(mode: TransferProgress, asking_window: bool) -> bool {
-    mode == TransferProgress::StatusCenter || !asking_window
+/// same holds for the Status Center setting and for work with no asking window at all, and for the switch that asks every
+/// such question in the dialog (`always`, issue 1524: the strip's question was too small).
+pub(crate) fn question_in_dialog(mode: TransferProgress, asking_window: bool, always: bool) -> bool {
+    always || mode == TransferProgress::StatusCenter || !asking_window
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -722,12 +723,13 @@ mod tests {
     #[test]
     fn a_question_opens_its_dialog_at_once_only_where_nothing_else_can_ask_it() {
         use TransferProgress::{FloatingCard, StatusBar, StatusCenter};
-        assert!(question_in_dialog(StatusCenter, true));
-        assert!(!question_in_dialog(StatusBar, true), "the strip asks in its own window");
-        assert!(!question_in_dialog(FloatingCard, true));
+        assert!(question_in_dialog(StatusCenter, true, false));
+        assert!(!question_in_dialog(StatusBar, true, false), "the strip asks in its own window");
+        assert!(!question_in_dialog(FloatingCard, true, false));
+        assert!(question_in_dialog(StatusBar, true, true), "the switch of issue 1524 asks in the dialog");
         // no asking window: the dialog asks where the work started
-        assert!(question_in_dialog(StatusBar, false));
-        assert!(question_in_dialog(FloatingCard, false));
+        assert!(question_in_dialog(StatusBar, false, false));
+        assert!(question_in_dialog(FloatingCard, false, false));
     }
 
     #[test]

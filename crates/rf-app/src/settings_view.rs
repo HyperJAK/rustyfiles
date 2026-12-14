@@ -6011,6 +6011,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.transfer_progress = v,
             ),
         ),
+        // issue 1524
+        card(
+            p,
+            L::CircleAlert,
+            t!("Aynı adlı öğeleri pencerede sor"),
+            Some(t!("Hedefte aynı adlı öğeler olduğunda soru durum çubuğunda ya da kartta değil, kendi penceresinde sorulur.")),
+            sw("conflicts-dialog", p, s.conflicts_in_dialog, |s, v| s.conflicts_in_dialog = v),
+        ),
         // discussion 700
         card(
             p,
