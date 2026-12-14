@@ -140,6 +140,11 @@ pub trait Viewer: 'static {
     /// Throws the editor's unsaved text away (the question was answered): the preview comes back.
     fn discard_edit(&mut self, _cx: &mut App) {}
     fn cleanup(&mut self) {}
+    /// The window is about to close or show another file with changes not saved: a viewer with its own question (a comparison,
+    /// issue 1914) shows it and answers true; otherwise the window asks its own.
+    fn ask_before_closing(&mut self, _cx: &mut App) -> bool {
+        false
+    }
 }
 
 /// Öncelik sırasıyla ilk işleyebilen görüntüleyici (eşit öncelikte kayıt sırası); hiçbiri yoksa Bilgi kartı.

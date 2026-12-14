@@ -1475,6 +1475,9 @@ pub struct FolderView {
     zoom_acc: f32,
     /// The mouse went down on an item's name (set by the name label, read by the row).
     name_hit: bool,
+    /// Details view with `Settings::name_only_selection` (issue 2784): where each drawn row's name (with its badges) ends, window x,
+    /// by entry, for the load it was drawn in; a selection box takes a row only when it reaches that far left.
+    name_ends: std::rc::Rc<std::cell::RefCell<(u64, HashMap<u32, f32>)>>,
     /// The press was on an item's icon (set by the icon before the row hears the press).
     icon_hit: bool,
     /// The press was on the text of one of the row's other cells (its date, type, size…; set by `held_text`).
@@ -1917,6 +1920,7 @@ impl FolderView {
             home_at: None,
             zoom_acc: 0.0,
             name_hit: false,
+            name_ends: Default::default(),
             icon_hit: false,
             text_hit: false,
             slow_click: None,
@@ -6384,6 +6388,17 @@ impl FolderView {
     }
 
     fn on_row_mouse_down(&mut self, vi: usize, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // (issue 2784: with "select only by the name or the icon" the rest of a Details row is the list's empty space: the press goes
+        // on to the list, which clears the selection, starts a box, or goes up on a double click)
+        if self.view_mode == ViewMode::Details
+            && cx.global::<crate::settings::Settings>().name_only_selection
+            && !(self.name_hit || self.icon_hit)
+            && self.renaming.as_ref().is_none_or(|(i, _)| self.visible.get(vi) != Some(i))
+        {
+            self.text_hit = false;
+            self.commit_rename_if_open(window, cx);
+            return;
+        }
         cx.stop_propagation();
         crate::hover_tip::press(cx);
         // (a press on an item of a window that is not in front leaves it there until the press is not a drag: issue 169)
@@ -7027,6 +7042,9 @@ impl FolderView {
                         .map(|s| f32::from(s.contents.height) / rows.max(1) as f32)
                         .filter(|h| *h > 1.0)
                         .unwrap_or_else(|| f32::from(self.row_h()));
+                    // (issue 2784: names only: a row whose name ends left of the box is not touched; a row never drawn counts)
+                    let name_ends = cx.global::<crate::settings::Settings>().name_only_selection.then(|| self.name_ends.borrow().clone());
+                    let left_in_window = x0 - f32::from(self.content_point(point(px(0.), px(0.))).x);
                     if y1 >= pad {
                         let first = ((y0 - pad).max(0.0) / h) as usize;
                         let last = (((y1 - pad) / h) as usize).min(rows - 1);
@@ -7040,7 +7058,12 @@ impl FolderView {
                                 r
                             };
                             if let Some(&ei) = self.visible.get(vi) {
-                                sel.insert(ei);
+                                let named = name_ends.as_ref().is_none_or(|(serial, ends)| {
+                                    *serial != self.load_serial || ends.get(&ei).is_none_or(|&end| left_in_window <= end)
+                                });
+                                if named {
+                                    sel.insert(ei);
+                                }
                             }
                         }
                     }
@@ -9070,6 +9093,8 @@ impl FolderView {
         let name_w = self.name_fixed(cx);
         let h_off = self.h_off;
         let grouped = self.grouped();
+        let name_ends = (self.view_mode == ViewMode::Details && prefs.name_only_selection).then(|| self.name_ends.clone());
+        let serial = self.load_serial;
         let row_h = self.row_h();
         // The age badge is a small box of one width for every age (as One Commander has it), a few pixels shorter than the row,
         // wide enough for "10 min" with the edge it has on glass.
@@ -9421,6 +9446,23 @@ impl FolderView {
                                 div()
                                     .flex_1()
                                     .h_full()
+                                    // where the name ends, for a selection box that takes names only (issue 2784)
+                                    .when_some(name_ends.clone(), |d, ends| {
+                                        d.relative().child(
+                                            canvas(
+                                                move |b, _, _| {
+                                                    let mut ends = ends.borrow_mut();
+                                                    if ends.0 != serial {
+                                                        *ends = (serial, HashMap::new());
+                                                    }
+                                                    ends.1.insert(ei, f32::from(b.origin.x));
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .size_full(),
+                                        )
+                                    })
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         cx.listener(|this, _: &MouseDownEvent, window, cx| this.on_background_right_down(window, cx)),

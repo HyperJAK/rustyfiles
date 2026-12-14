@@ -200,6 +200,15 @@ pub const EN: &[(&str, &str)] = &[
     ("Bağlantı", "Link"),
     ("Öznitelikler", "Attributes"),
     ("Hash hesapla (MD5, SHA…)", "Calculate hash (MD5, SHA…)"),
+    ("Bu değişikliği şuraya kopyala: {name}", "Copy this change to: {name}"),
+    ("Son kopyalamayı geri al (Ctrl+Z)", "Undo the last copy (Ctrl+Z)"),
+    ("Kaydet (Ctrl+S)", "Save (Ctrl+S)"),
+    ("değiştirildi, kaydedilmedi", "changed, not saved"),
+    ("Bu dosyalarda kaydedilmemiş değişiklikler var", "These files have changes that are not saved"),
+    ("Kaydet ve kapat", "Save and close"),
+    ("Kaydetmeden kapat", "Close without saving"),
+    ("açıldıktan sonra değişti; kaydedilmedi", "changed since it was opened; it was not saved"),
+    ("kodlaması korunamıyor; kaydedilmedi", "its encoding cannot be kept; it was not saved"),
     ("Süre", "Duration"),
     ("Toplam süre", "Total duration"),
     ("Çözünürlük", "Resolution"),
@@ -722,6 +731,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kutudaki tüm öğeler kalıcı olarak silinecek. Bu geri alınamaz.", "Everything in the bin will be deleted permanently. This cannot be undone."),
     ("Boşalt", "Empty"),
     ("geri alınamayacak şekilde silinecek.", "will be deleted and can't be recovered."),
+    ("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.", "An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin."),
     ("Geri dönüşüm kutusuna taşınsın mı?", "Move to the Recycle Bin?"),
     ("geri dönüşüm kutusuna taşınacak.", "will be moved to the Recycle Bin."),
     ("Sil", "Delete"),
@@ -3605,5 +3615,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bir pencere seç", "Choose a window"),
     ("Tüm ekranı al", "Capture the whole screen"),
     ("Esc ile vazgeç", "Press Esc to cancel"),
+    // issue 2784
+    ("Yalnızca ada ve simgeye tıklayınca seç", "Select only by clicking the name or the icon"),
+    ("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.", "In the Details view. The rest of a row counts as empty space: a double click there goes up, and a selection box selects only the items whose name or icon it touches."),
 ];
 

@@ -61,6 +61,23 @@ impl Render for PinDrag {
     }
 }
 
+/// Payload while a drive of the sidebar is dragged onto another to put the drives in another order (issue 2779). A payload of its
+/// own: a drive is no folder to pin, move or copy into the place it is dropped on.
+#[derive(Clone)]
+struct DriveDrag {
+    ix: usize,
+    root: String,
+    title: SharedString,
+}
+
+impl Render for DriveDrag {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        div().px_3().py_1p5().rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.accent)
+            .text_sm().text_color(p.text).shadow_md().child(self.title.clone())
+    }
+}
+
 /// A separate payload keeps the virtual bin out of bookmark and folder drop handlers.
 #[derive(Clone)]
 struct RecyclePinDrag {
@@ -5487,6 +5504,29 @@ impl Workspace {
         self.places.update(cx, |p, cx| p.refresh(cx));
     }
 
+    /// A drive of the sidebar dropped on another (issue 2779): the drives' order is kept in the settings. By root, not index, as
+    /// the pins are.
+    fn move_sidebar_drive(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        if from.eq_ignore_ascii_case(to) {
+            return;
+        }
+        let settings = cx.global::<crate::settings::Settings>();
+        let mut shown: Vec<String> = self
+            .places
+            .read(cx)
+            .drives
+            .iter()
+            .map(|d| d.root.to_string_lossy().into_owned())
+            .filter(|r| !settings.hidden_places.iter().any(|h| h.eq_ignore_ascii_case(r)))
+            .collect();
+        crate::places::order_drives(&mut shown, |r| r.clone(), &settings.drive_order);
+        let order = crate::places::moved_drive_order(&shown, from, to, &settings.drive_order);
+        if order != settings.drive_order {
+            crate::settings::update(cx, |s| s.drive_order = order);
+            cx.notify();
+        }
+    }
+
     fn confirm_unpin(
         &mut self,
         path: PathBuf,
@@ -7760,12 +7800,14 @@ impl Workspace {
         let pinned = places.pinned.clone();
         // (a drive hidden from the sidebar only stays on Home: `hidden_places`, a discussion of 2026-11-30)
         let side_hidden = &cx.global::<crate::settings::Settings>().hidden_places;
-        let drives: Vec<_> = places
+        let mut drives: Vec<_> = places
             .drives
             .iter()
             .filter(|d| !side_hidden.iter().any(|h| h.eq_ignore_ascii_case(&d.root.to_string_lossy())))
             .cloned()
             .collect();
+        // in the order the user dragged them into (issue 2779)
+        crate::places::order_drives(&mut drives, |d| d.root.to_string_lossy().into_owned(), &cx.global::<crate::settings::Settings>().drive_order);
         // (the pins and drives are read off the UI thread and are there a moment after the window: see the tags below)
         let places_loaded = places.loaded;
         let rail = self.sidebar_rail;
@@ -8151,6 +8193,17 @@ impl Workspace {
                 cx,
                 places::drive_icon_names(d.kind),
             );
+            // drag a drive onto another to put the drives in another order (issue 2779), as the pinned folders are
+            let root = d.root.to_string_lossy().into_owned();
+            let target_root = root.clone();
+            let drag = DriveDrag { ix: i, root, title: crate::places::drive_name(&d).into() };
+            let row = div()
+                .id(("sb-drive-wrap", i))
+                .when(explorer_look, |r| r.flex_shrink_0())
+                .on_drag(drag, |d: &DriveDrag, _, _, cx| cx.new(|_| d.clone()))
+                .drag_over::<DriveDrag>(move |s, d: &DriveDrag, _, _| if d.ix < i { s.border_b_2().border_color(accent) } else { s.border_t_2().border_color(accent) })
+                .on_drop(cx.listener(move |this, d: &DriveDrag, _, cx| this.move_sidebar_drive(&d.root, &target_root, cx)))
+                .child(row);
             if is_net(&d) {
                 net_drive_rows.push(row.into_any_element());
             } else {

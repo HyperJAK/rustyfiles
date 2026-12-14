@@ -263,12 +263,40 @@ pub fn active_wallpaper_rects() -> Vec<Rect> {
         }
         return out;
     }
+    // (issue 2782: beside Explorer the cover sits directly above Explorer's icons, and made see-through for a live wallpaper it
+    // showed them under its own: every desktop icon twice. While Explorer shows its icons the cover stays opaque, as it was before
+    // live wallpaper support; with Explorer's "Show desktop icons" off the wallpaper shows through)
+    if explorer_icons_shown() {
+        return Vec::new();
+    }
     let Some(worker) = explorer_worker_hwnd() else {
         return Vec::new();
     };
     let mut out = Vec::new();
     collect_visible_child_rects(worker, &mut out);
     out
+}
+
+/// Whether Explorer, as the shell, shows its own desktop icons: the list view in its `SHELLDLL_DefView` is visible (Explorer hides
+/// it when "Show desktop icons" is off). False with no Explorer desktop (our own host, ShellAppRuntime, no shell). Read-only.
+fn explorer_icons_shown() -> bool {
+    let shell = unsafe { GetShellWindow() };
+    if shell.0.is_null() || is_running() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(shell, Some(&mut pid)) };
+    if pid == 0 || pid == unsafe { GetCurrentProcessId() } || is_shell_app_runtime(&crate::shellhost::mode::owner_of(shell.0 as isize).program) {
+        return false;
+    }
+    let anchor = HWND(explorer_desktop_anchor(shell.0 as isize) as *mut _);
+    let Some(defview) = (unsafe { FindWindowExW(Some(anchor), None, CLASS_DEFVIEW, PCWSTR::null()) }).ok().filter(|h| !h.0.is_null()) else {
+        return false;
+    };
+    unsafe { FindWindowExW(Some(defview), None, CLASS_LISTVIEW, PCWSTR::null()) }
+        .ok()
+        .filter(|h| !h.0.is_null())
+        .is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool())
 }
 
 fn explorer_worker_hwnd() -> Option<HWND> {
