@@ -796,6 +796,19 @@ pub(crate) fn save_ext(spec: &str, default_ext: &str) -> Option<String> {
     first_ext(spec).or_else(|| (!default_ext.is_empty()).then(|| default_ext.to_string()))
 }
 
+/// Whether a name typed to save gets the chosen type's extension (or the app's default) added: when it has none, and also when what
+/// follows its last dot is no file type at all, only digits or words with a space ("Report 2026.12.14", "v1.2", "Q3. final"), unless
+/// the chosen type's patterns take the name as it is. Pure.
+///
+/// WHY (issue 2567: Outlook's saved Excel attachments came out "sometimes" without .xlsx). A name with a dot in it was taken as one
+/// that has an extension already, so nothing was added and a dated name such as "报表2026.12.14" was saved with none; Windows' own
+/// dialog adds the extension to such a name.
+pub(crate) fn wants_type_ext(name: &str, spec: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) else { return true };
+    let no_type = ext.is_empty() || ext.chars().all(|c| c.is_ascii_digit()) || ext.contains(' ');
+    no_type && !(first_ext(spec).is_some() && rustyfiles_dialog::proto::matches(spec, name))
+}
+
 /// The name box's text after the file type changed from `old` to `new`, as Windows' own dialog does it: a name ending in one of the
 /// old type's extensions gets the new type's first one ("photo.png" → "photo.jpg"). `None`: the text stays (no extension, one of
 /// another type, or a type with no extension of its own such as "All files").
@@ -989,10 +1002,12 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
             if !valid_save_target(&target) {
                 return tell(t!("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez."), window, cx);
             }
-            if target.extension().is_none() {
+            let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if wants_type_ext(&name, &s.patterns()) {
                 let ext = save_ext(&s.patterns(), &s.req.default_ext);
                 if let Some(ext) = ext {
-                    target.set_extension(ext);
+                    // (added after the whole name, never in place of a part of it: "2026.12.14" is not "2026.12" with the type ".14")
+                    target.set_file_name(format!("{name}.{ext}"));
                 }
             }
             if target.exists() && s.req.overwrite_prompt {
@@ -1245,6 +1260,20 @@ mod tests {
     }
 
     /// Issue 424: the chosen file type decides the extension, as in Windows' own dialog.
+    /// Issue 2567: a name whose last dot starts no file type still gets the type's extension; a real extension keeps its own.
+    #[test]
+    fn a_dated_or_numbered_name_still_gets_the_types_extension() {
+        use super::wants_type_ext;
+        assert!(wants_type_ext("report", "*.xlsx"));
+        assert!(wants_type_ext("报表2026.12.14", "*.xlsx"));
+        assert!(wants_type_ext("v1.2", "*.*"));
+        assert!(wants_type_ext("Q3. final", "*.xlsx"));
+        assert!(wants_type_ext(".hidden.", "*.txt"));
+        assert!(!wants_type_ext("report.xlsx", "*.xlsx"));
+        assert!(!wants_type_ext("notes.md", "*.txt"), "an extension of another type is the user's choice");
+        assert!(!wants_type_ext("video.264", "*.264"), "a type whose extension is digits");
+    }
+
     #[test]
     fn the_chosen_file_type_gives_the_extension() {
         assert_eq!(save_ext("*.jpg;*.jpeg", "png").as_deref(), Some("jpg"), "the chosen type over the app's default");
