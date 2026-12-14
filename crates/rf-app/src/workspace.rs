@@ -723,6 +723,9 @@ pub struct Workspace {
     /// then the clear row last): the arrow keys move it and Enter takes it, as with the address
     /// completions above. It was mouse-only, so the list could not be walked from the keyboard.
     search_hist_sel: Option<usize>,
+    /// The pending search of the subfolders while typing (issue 2709, Settings > Files > "Search subfolders while typing"):
+    /// replaced at every key, so it runs once typing pauses.
+    _live_search: Option<Task<()>>,
     /// Files' "Filter by" strip under the command bar (name filter for this folder).
     filter_bar: bool,
     // Enter targets the arrow-selected result rather than the first result in this filter session.
@@ -2042,6 +2045,9 @@ impl Workspace {
                 // typing takes the list away, so its highlight goes with it
                 this.search_hist_sel = None;
                 let q = input.read(cx).value().to_string();
+                if cx.global::<crate::settings::Settings>().search_subfolders_live {
+                    this.schedule_live_search(q.clone(), cx);
+                }
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
                     tab.update(cx, |v, cx| v.set_query(q, cx));
                 }
@@ -2189,6 +2195,7 @@ impl Workspace {
             _addr_task: None,
             search,
             search_hist_sel: None,
+            _live_search: None,
             filter_bar: false,
             filter_arrow_used: false,
             filter_input,
@@ -4233,6 +4240,19 @@ impl Workspace {
         }
     }
 
+    /// Settings › "arrows fill the address": the highlighted folder's path goes into the box, caret at its end, as Explorer's arrows do
+    /// (issue 2196: "press the down key and it completes ... continue to go deeper with fewer keystrokes"). `set_value` sends no
+    /// change, so the list and its highlight stay until the next key typed asks for the folders under it. Not for the aliases' list,
+    /// whose rows stand for an `@name` typed.
+    fn fill_highlighted_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<crate::settings::Settings>().address_arrows_fill || self.address.read(cx).value().trim_start().starts_with(crate::aliases::PREFIX) {
+            return;
+        }
+        if let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)).cloned() {
+            self.address.update(cx, |s, cx| s.set_value(p.to_string_lossy().into_owned(), window, cx));
+        }
+    }
+
     /// Up/Down move the highlight; Escape closes the list, and with no list open leaves the box: the path shows again and the
     /// keyboard goes back to the page (issue 440: on Home nothing let the box go).
     fn address_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4252,11 +4272,13 @@ impl Workspace {
         match ev.keystroke.key.as_str() {
             "down" => {
                 self.addr_sel = Some(self.addr_sel.map_or(0, |i| (i + 1) % n));
+                self.fill_highlighted_suggestion(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
             "up" => {
                 self.addr_sel = Some(self.addr_sel.map_or(n - 1, |i| (i + n - 1) % n));
+                self.fill_highlighted_suggestion(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -4294,6 +4316,40 @@ impl Workspace {
     }
 
     /// Searches the active tab's folder and its subfolders for `q`, and remembers the search.
+    /// Settings > Files > "Search subfolders while typing" (issue 2709): half a second after the last key the subfolders are
+    /// searched, as by Enter, but the focus stays in the box and the query is not added to the previous searches. A refined query
+    /// replaces the search shown instead of adding a step to Back; an emptied box goes back to the folder.
+    fn schedule_live_search(&mut self, q: String, cx: &mut Context<Self>) {
+        self._live_search = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this._live_search = None;
+                if this.search_everywhere || this.tabs.is_empty() {
+                    return;
+                }
+                let q = q.trim().to_string();
+                let tab = this.active_tab().clone();
+                let here = tab.read(cx).location().clone();
+                match (here, q.is_empty()) {
+                    (Location::Search { root, query }, false) => {
+                        if query != q {
+                            tab.update(cx, |v, cx| v.replace_search(Location::Search { root, query: q }, cx));
+                        }
+                    }
+                    (Location::Search { .. }, true) => tab.update(cx, |v, cx| v.back(cx)),
+                    (_, true) => {}
+                    (l, false) => {
+                        // (only from a folder: a page that is no folder keeps typing as its filter)
+                        if let Some(root) = l.path().map(Path::to_path_buf) {
+                            tab.update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn run_search(&mut self, q: String, window: &mut Window, cx: &mut Context<Self>) {
         // (a page that is no folder, Home: every indexed drive, the empty root; it searched nothing at all before, issue 377)
         // the globe button (or an everywhere-search being edited) widens the scope to every indexed drive, issue 736
@@ -4309,7 +4365,12 @@ impl Workspace {
             return;
         }
         crate::settings::update(cx, |s| remember_search(&mut s.search_history, &q));
-        self.active_tab().clone().update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
+        // (a search the live search already shows is not run a second time: issue 2709)
+        self._live_search = None;
+        let to = Location::Search { root, query: q };
+        if *self.active_tab().read(cx).location() != to {
+            self.active_tab().clone().update(cx, |v, cx| v.navigate(to, cx));
+        }
         self.focus_active(window, cx);
     }
 
@@ -5436,6 +5497,39 @@ impl Workspace {
     }
 
     /// Right-click on HyperDownload's sidebar row (it is a page of the add-on, not a folder): pin it to the top, or put it back.
+    /// The right-click menu of a tag's row in the sidebar (issue 2549): open it here or in a new tab, or put it on the bookmarks bar
+    /// (which is shown then, if it was hidden).
+    fn tag_row_menu(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let Some(name) = cx.global::<crate::tags::Tags>().0.defs.iter().find(|d| d.id == id).map(|d| d.name.clone()) else { return };
+        let me = cx.entity().downgrade();
+        let on_bar = crate::bookmarks::items(cx).iter().any(|b| matches!(b, crate::bookmarks::Bookmark::Link { target, .. } if crate::bookmarks::tag_id(target) == Some(id)));
+        let items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), {
+                let me = me.clone();
+                move |w: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |ws, cx| ws.navigate(Location::Tag(id), w, cx));
+                }
+            }),
+            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), {
+                let me = me.clone();
+                move |w: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |ws, cx| ws.open_tab_as_set(Location::Tag(id), false, w, cx));
+                }
+            }),
+            Item::Separator,
+            Item::action(t!("Yer imleri çubuğuna ekle"), MenuIcon::Lucide(L::Bookmark), move |_: &mut Window, cx: &mut App| {
+                let name = crate::i18n::td(&name);
+                crate::bookmarks::update(cx, |list| list.push(crate::bookmarks::Bookmark::for_tag(id, &name)));
+                if !cx.global::<crate::settings::Settings>().bookmarks_bar {
+                    crate::settings::update(cx, |s| s.bookmarks_bar = true);
+                }
+            })
+            .enabled(!on_bar),
+        ];
+        crate::fluent_menu::show_context(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+    }
+
     fn hd_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
         let top = cx.global::<crate::settings::Settings>().hd_pinned_top;
@@ -7337,6 +7431,11 @@ impl Workspace {
         let shell_icon = if windows_icons {
             let icon_px = if rail { 18 } else { 16 } + icon_extra as u32;
             match &target {
+                // Windows 11's own picture of its Home, the coloured house beside This PC's, as in File Explorer; the plain glyph was
+                // the only flat icon among the shell's pictures (issue 2367). Windows 10 has no Home folder: the glyph stays there.
+                Location::Home if rf_win::osver::build() >= 22000 => self.images.update(cx, |images, cx| {
+                    images.shell_icon_ui("::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", icon_px, cx)
+                }),
                 Location::Home => None,
                 Location::RecycleBin => {
                     let state = crate::places::recycle_icon_state(self.places.read(cx).recycle_full);
@@ -7506,6 +7605,16 @@ impl Workspace {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.sidebar_menu(path.clone(), window, cx);
+                    }),
+                )
+            })
+            // (issue 2549: a tag's row can go on the bookmarks bar)
+            .when_some(match &target3 { Location::Tag(id) => Some(*id), _ => None }, |d, id| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.tag_row_menu(id, window, cx);
                     }),
                 )
             })
@@ -10127,19 +10236,22 @@ impl Render for Workspace {
             self.set_tree_peek(false);
             self.sidebar_rail = true;
             let (full_w, opening, serial) = (self.sidebar_w, peek_wanted, self.rail_peek_serial);
+            // (a sidebar on the right comes out leftwards, over the content: issue 2312)
+            let on_right = cx.global::<crate::settings::Settings>().sidebar_right;
             let panel = div()
                 .id("rail-peek")
                 .absolute()
                 .top_0()
-                .left_0()
+                .when(!on_right, |d| d.left_0())
+                .when(on_right, |d| d.right_0())
                 .h_full()
                 .w(px(full_w))
                 // (the sidebar inside keeps its full width while the panel's own width moves: nothing in it is laid out anew)
                 .overflow_hidden()
                 .bg(rail_peek_bg_color(glass_on, self.rail_peek_bg.filter(|c| rail_peek_color_matches(*c, p.dark)), p.content_bg))
-                .border_r_1()
+                .when(!on_right, |d| d.border_r_1().rounded_r(theme::RADIUS))
+                .when(on_right, |d| d.border_l_1().rounded_l(theme::RADIUS))
                 .border_color(p.border)
-                .rounded_r(theme::RADIUS)
                 .shadow_lg()
                 // the content under it gets no hover, drag or press while it is out (Discord, 2026-11-30: a folder's details card,
                 // the splitter's cursor and a marquee showed through it)
@@ -10151,7 +10263,7 @@ impl Render for Workspace {
                 .child(div().h_full().w(px(full_w)).flex_shrink_0().child(full))
                 // the rail's own handle lies under this panel while it is out: the panel's edge sizes the sidebar too, so a rail made by
                 // dragging can be dragged wide again (a user on Discord, 2026-11-20: "now seems impossible")
-                .child(resize_handle("rail-peek-resize", ResizeSidebar, false));
+                .child(resize_handle("rail-peek-resize", ResizeSidebar, on_right));
             if !crate::settings::animations() {
                 return panel.into_any_element();
             }
@@ -10169,7 +10281,12 @@ impl Render for Workspace {
                 )
                 .into_any_element()
         });
-        let glass_peek = glass_on && peek.is_some();
+        // Settings › "sidebar on the right" (issue 2312): the row of the sidebar and the content is reversed, and what faced the content
+        // on the sidebar's right (its line, its drag handle, the rail's panel) faces it on its left
+        let sidebar_right = cx.global::<crate::settings::Settings>().sidebar_right;
+        // (the HyperGlass clip of the content under the rail's panel is measured from the left: with the sidebar on the right the panel
+        // just lies over the content)
+        let glass_peek = glass_on && peek.is_some() && !sidebar_right;
         // (the status bar is the content panel's: the window less the sidebar when it is shown, and the panel's margin)
         let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - content_side_used - 10.0).max(0.0));
         let cards = (surface == crate::transfer_view::Surface::Card)
@@ -10299,6 +10416,7 @@ impl Render for Workspace {
                 // (a share the file holds that is no number, or out of range, is the middle)
                 let split = Some(cx.global::<crate::settings::Settings>().dual_pane_split).filter(|s| s.is_finite()).map_or(0.5, |s| s.clamp(SPLIT_MIN, SPLIT_MAX));
                 let show_paths = cx.global::<crate::settings::Settings>().dual_pane_paths;
+                let outline = cx.global::<crate::settings::Settings>().dual_pane_outline;
                 let pane = |view: Entity<FolderView>, is_right: bool, active: bool, cx: &mut Context<Self>| {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
@@ -10382,8 +10500,13 @@ impl Render for Workspace {
                         }))
                         .when_some(path_strip, |d, strip| d.flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(view.clone())))
                         .when(!show_paths, |d| d.child(view.clone()))
-                        .when(active, |d| {
+                        .when(active && !outline, |d| {
                             d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(p.accent))
+                        })
+                        // Settings › "frame the active pane" (issue 2629: a frame and a light glow, as Arke draws its active pane, are
+                        // easier to see than the thin line on top): laid over the pane, it takes no clicks
+                        .when(active && outline, |d| {
+                            d.child(div().absolute().inset_0().border_2().border_color(p.accent.opacity(0.85)).bg(p.accent.opacity(0.035)))
                         })
                 };
                 let left = pane(tab_state.left.clone(), false, !tab_state.right_active, cx);
@@ -10595,6 +10718,8 @@ impl Render for Workspace {
 
         v_flex()
             .id("workspace")
+            // (issue 2503: Settings › Appearance › "Thinner text", for text that reads too bold; menus and lists set it themselves)
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
@@ -10846,8 +10971,9 @@ impl Render for Workspace {
                         let w = f32::from(e.bounds.right() - e.event.position.x) - margin;
                         this.set_pane_width(false, w, cx);
                     }))
-                    .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
-                        let w = f32::from(e.event.position.x - e.bounds.left());
+                    .when(sidebar_right, |d| d.flex_row_reverse())
+                    .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
+                        let w = if sidebar_right { f32::from(e.bounds.right() - e.event.position.x) } else { f32::from(e.event.position.x - e.bounds.left()) };
                         this.set_pane_width(true, w, cx);
                     }))
                     .children(sidebar.map(|s| {
@@ -10856,9 +10982,10 @@ impl Render for Workspace {
                             .h_full()
                             .relative()
                             .flex_shrink_0()
-                            .when(windows_theme && !glass_peek, |d| d.border_r_1().border_color(p.divider))
+                            .when(windows_theme && !glass_peek && !sidebar_right, |d| d.border_r_1().border_color(p.divider))
+                            .when(windows_theme && sidebar_right, |d| d.border_l_1().border_color(p.divider))
                             .child(div().h_full().when(glass_peek, |d| d.opacity(0.)).child(s))
-                            .child(resize_handle("sidebar-resize", ResizeSidebar, false))
+                            .child(resize_handle("sidebar-resize", ResizeSidebar, sidebar_right))
                             // on the rail, a pointer that RESTS opens the full sidebar over the content: a pointer only passing over
                             // the rail (on its way from the window's edge to the list, in an Open/Save dialog that starts with the rail)
                             // opened it and covered the files; the Dock had the same fault and the same cure (5 units, 50 ms)
@@ -10919,9 +11046,12 @@ impl Render for Workspace {
                             .flex_col()
                             // (compact: no margin and no round corners at the right and the bottom, only the edges that face the
                             // sidebar and the bars)
-                            .when(!windows_theme && !compact, |d| d.mr_2().rounded(theme::RADIUS).border_1().border_color(p.border))
-                            .when(left_inset > 0., |d| d.ml_2())
-                            .when(!windows_theme && compact, |d| d.rounded_tl(theme::RADIUS).border_l_1().border_t_1().border_color(p.border))
+                            // (with the sidebar on the right the margin at the window's edge is the left one)
+                            .when(!windows_theme && !compact, |d| d.rounded(theme::RADIUS).border_1().border_color(p.border))
+                            .when(!windows_theme && !compact && !(sidebar_right && show_sidebar), |d| d.mr_2())
+                            .when(left_inset > 0. || (!windows_theme && !compact && sidebar_right && show_sidebar), |d| d.ml_2())
+                            .when(!windows_theme && compact && !(sidebar_right && show_sidebar), |d| d.rounded_tl(theme::RADIUS).border_l_1().border_t_1().border_color(p.border))
+                            .when(!windows_theme && compact && sidebar_right && show_sidebar, |d| d.rounded_tr(theme::RADIUS).border_r_1().border_t_1().border_color(p.border))
                             .children(content_commandbar)
                             .children(filter_strip)
                             // (in the Open / Save dialog, a click in the list is the user's own pick: PickSession::touched)

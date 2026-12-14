@@ -1079,6 +1079,9 @@ pub struct Settings {
     pub theme: ThemePref,
     /// UI language (`system` follows the Windows UI language).
     pub language: Lang,
+    /// The language list offers the right-to-left translations too (Arabic, Hebrew, Persian), marked experimental: they are drawn
+    /// left to right until GPUI can lay a window out the other way (issue 2481).
+    pub rtl_languages: bool,
     pub default_view: DefaultView,
     /// The size a folder without a layout of its own opens at (Discussion 730): the row size of Details and List, and the tile size
     /// of the grid, as indexes of their size steps (0 the smallest, 4 the largest).
@@ -1104,6 +1107,9 @@ pub struct Settings {
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
+    /// The sidebar stands at the window's right edge instead of its left (issue 2312: asked by a user of the Arabic interface, which
+    /// reads from the right). Only the sidebar moves; the rest of the window keeps its order.
+    pub sidebar_right: bool,
     /// Pane widths (drag the pane edge to resize).
     pub sidebar_width: f32,
     /// Width used only while the Windows File Explorer look is enabled.
@@ -1418,6 +1424,9 @@ pub struct Settings {
     /// The share of the tab the first pane takes (the left one, or the upper one when stacked): the divider between the two panes is
     /// dragged (issue 284: "I kept trying to drag the middle divider, but I cannot"). 0.5 is the middle.
     pub dual_pane_split: f32,
+    /// In dual pane the active pane has a frame in the accent colour and a faint glow of it, as in Arke (issue 2629); off: only the
+    /// thin accent line along its top edge tells it.
+    pub dual_pane_outline: bool,
     pub menu: MenuPrefs,
     /// The conversion dialogs' kept rows, by family and format ("picture:JPEG"): see `convert_defaults`.
     pub convert_defaults: std::collections::BTreeMap<String, Vec<usize>>,
@@ -1538,6 +1547,9 @@ pub struct Settings {
     pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
+    /// Settings › Appearance › "Thinner text" (issue 2503): every window's text a step lighter than the font's regular weight, for
+    /// text that reads too bold. Off by default.
+    pub light_text: bool,
     /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
     #[serde(skip_serializing_if = "is_hundred")]
@@ -1660,6 +1672,10 @@ pub struct Settings {
     /// searches"): the folder is filtered live by the letters and Enter searches its subfolders too, as the search box always does.
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
+    /// Vim's keys in the file list (issue 2334): j and k move down and up, h and - go to the parent folder, l opens the folder under
+    /// the cursor, gg and G go to the first and last item, / opens the search box. Wins over the typing modes for those letters only.
+    /// Off: the letters select, filter or search as `type_to_search` / `type_to_filter` say.
+    pub vim_keys: bool,
     pub double_click_up: bool,
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
@@ -1780,6 +1796,13 @@ pub struct Settings {
     /// The path in the address bar shows the folders' names on the disk (`C:\Users\me\Documents`) instead of the names Windows
     /// translates them to (`C:\Kullanıcılar\me\Belgeler`), as typed or used by programs (issue 442). Off: Explorer's look.
     pub address_real_names: bool,
+    /// Down and Up in the address bar's list of folders also put the highlighted folder's path into the box, as Explorer does, so
+    /// that a `\` typed next goes one level deeper (issue 2196). Off: the arrows only move the highlight; Tab takes the folder.
+    pub address_arrows_fill: bool,
+    /// A local folder that answers Access denied offers "Continue", which, after a question and Windows' UAC prompt, gives the
+    /// signed-in account read access to it and what it holds, as File Explorer does for a profile folder on another drive (issue
+    /// 2723). Off: the folder only says it could not be opened.
+    pub offer_folder_access: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
     /// With `browse_archives`: an archive whose type the user gave to a program of their own in Windows (7-Zip, WinRAR) opens in that
@@ -1821,6 +1844,9 @@ pub struct Settings {
     pub open_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
     pub search_index: bool,
+    /// The search box searches the subfolders too while typing, half a second after the last key, as File Explorer does (issue
+    /// 2709). Off: typing filters the folder shown, and Enter searches the subfolders.
+    pub search_subfolders_live: bool,
     /// Our own name index of the local drives: searching in subfolders takes milliseconds.
     pub name_index: bool,
     /// Folders left out of the name index (searching inside them walks the disk).
@@ -2279,6 +2305,7 @@ impl Default for Settings {
         Self {
             theme: ThemePref::System,
             language: Lang::System,
+            rtl_languages: false,
             default_view: DefaultView::Adaptive,
             default_row_size: 1,
             default_grid_size: 2,
@@ -2291,6 +2318,7 @@ impl Default for Settings {
             dialog_placement: DialogPlacement::default(),
             sidebar_open: true,
             sidebar_rail: false,
+            sidebar_right: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_text_percent: 0,
             sidebar_compact: false,
@@ -2406,6 +2434,7 @@ impl Default for Settings {
             dual_pane_paths: true,
             dual_pane_tab_titles: false,
             dual_pane_split: 0.5,
+            dual_pane_outline: false,
             menu: MenuPrefs::default(),
             convert_defaults: Default::default(),
             smooth_scroll: true,
@@ -2456,6 +2485,7 @@ impl Default for Settings {
             cursor_blur_hide: rf_win::cursor_blur::Params::default().hide,
             cursor_shake: false,
             font: None,
+            light_text: false,
             text_percent: 100,
             seasonal_decor: false,
             seasonal_notice: String::new(),
@@ -2515,6 +2545,7 @@ impl Default for Settings {
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
+            vim_keys: false,
             double_click_up: true,
             row_selection_box: true,
             select_previous_on_up: true,
@@ -2559,6 +2590,8 @@ impl Default for Settings {
             sidebar_tree_follow: true,
             address_commands: true,
             address_real_names: false,
+            address_arrows_fill: false,
+            offer_folder_access: false,
             browse_archives: true,
             archives_follow_default_app: false,
             mount_disk_images: false,
@@ -2574,6 +2607,7 @@ impl Default for Settings {
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
             search_index: true,
+            search_subfolders_live: false,
             name_index: true,
             index_excluded: Vec::new(),
             index_hard_drives: false,
@@ -2852,6 +2886,13 @@ pub fn explorer_text_px() -> Pixels {
 /// Settings › "Compact menus", with the Windows look on: read by the menus' measures, where there is no `App` at hand.
 pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
+}
+
+/// Settings › Appearance › "Thinner text" (issue 2503: "the font is a bit bold"): the weight the windows' texts are drawn at when it
+/// is on, else `None` and the font's regular weight. 350 is Segoe UI's Semilight; a font without such a weight takes its nearest
+/// lighter one (Light), so a label that asks for its own weight (semibold headings) keeps it.
+pub fn ui_font_weight(cx: &App) -> Option<gpui_kit::FontWeight> {
+    cx.global::<Settings>().light_text.then_some(gpui_kit::FontWeight(350.))
 }
 
 /// Settings › Appearance › "Text size" as the base size (rem) of a window: the popup menus and lists open windows of their own, which

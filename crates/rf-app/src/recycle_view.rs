@@ -1108,6 +1108,12 @@ impl Render for RecycleView {
                             let tip = picture_tip(&images, it, cx);
                             h_flex()
                                 .id(("rb", i))
+                                // read as the rows of a folder are, name first, then where it came from (issue 2346: NVDA read
+                                // nothing in the Recycle Bin)
+                                .role(Role::ListBoxOption)
+                                .aria_label(it.name.clone())
+                                .aria_description(it.original_location.clone())
+                                .aria_selected(sel)
                                 .when_some(tip, |d, tip| d.tooltip(tip))
                                 .w_full()
                                 .h(px(row_h))
@@ -1216,6 +1222,8 @@ impl Render for RecycleView {
             .p_1p5();
             div()
                 .id("recycle-list")
+                .role(Role::ListBox)
+                .aria_label(t!("Geri Dönüşüm Kutusu"))
                 .relative()
                 .flex_1()
                 .min_h_0()

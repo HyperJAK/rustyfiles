@@ -51,6 +51,7 @@ impl Render for BookmarkDrag {
         let icon: AnyElement = match (&self.picture, self.folder, &self.target) {
             (Some(picture), _, _) => img(picture.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
             (None, true, _) => Icon::new(L::Folder).size(px(16.)).text_color(theme::kind_color(crate::icons::Category::Folder, p.dark)).into_any_element(),
+            (None, false, Some(t)) if bookmarks::tag_id(t).is_some() => Icon::new(L::Tag).size(px(16.)).text_color(p.text_secondary).into_any_element(),
             (None, false, Some(t)) if bookmarks::local_path(t).is_none() => Icon::new(L::Globe).size(px(16.)).text_color(p.text_secondary).into_any_element(),
             _ => div().size(px(16.)).into_any_element(),
         };
@@ -276,6 +277,12 @@ impl Workspace {
         let folder_color = theme::kind_color(crate::icons::Category::Folder, p.dark);
         match b {
             Bookmark::Folder { .. } => (Icon::new(L::Folder).size(px(16.)).text_color(folder_color).into_any_element(), None),
+            // (issue 2549: a tag's bookmark wears the tag's colour; a tag deleted since, a grey one)
+            Bookmark::Link { target, .. } if bookmarks::tag_id(target).is_some() => {
+                let id = bookmarks::tag_id(target);
+                let color = cx.global::<crate::tags::Tags>().0.defs.iter().find(|d| Some(d.id) == id).map_or(p.text_tertiary, |d| crate::tags::color(d.color));
+                (Icon::new(L::Tag).size(px(16.)).text_color(color).into_any_element(), None)
+            }
             Bookmark::Link { target, .. } => match bookmarks::local_path(target) {
                 Some(path) => match self.images.update(cx, |im, cx| im.shell_icon_ui(&path.to_string_lossy(), 16, cx)) {
                     Some(picture) => (img(picture.clone()).size(px(16.)).flex_shrink_0().into_any_element(), Some(picture)),
@@ -485,6 +492,16 @@ impl Workspace {
     /// Opens a bookmark: a folder in this tab (or a new one), a file with its program, a web address in the browser.
     /// `new_tab`: `None` opens it in the active tab, `Some(shift)` in a new tab placed as the setting says (see `open_tab_as_set`).
     pub(super) fn open_bookmark(&mut self, target: &str, new_tab: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        // a tag's bookmark opens the tag's view, as its row in the sidebar does (issue 2549)
+        if let Some(id) = bookmarks::tag_id(target) {
+            let loc = Location::Tag(id);
+            if let Some(shift) = new_tab {
+                self.open_tab_as_set(loc, shift, window, cx);
+            } else {
+                self.active_tab().clone().update(cx, |v, cx| v.navigate(loc, cx));
+            }
+            return;
+        }
         match bookmarks::local_path(target) {
             Some(path) if !path.is_file() => {
                 let loc = Location::Path(path);
@@ -521,7 +538,7 @@ impl Workspace {
                 v.push(Item::action(t!("Aç"), icon(L::SquareArrowOutUpRight), move |w, cx| {
                     let _ = m.update(cx, |ws, cx| ws.open_bookmark(&t, None, w, cx));
                 }));
-                if bookmarks::local_path(target).is_some() {
+                if bookmarks::local_path(target).is_some() || bookmarks::tag_id(target).is_some() {
                     let (m, t) = (me.clone(), target.clone());
                     v.push(Item::action(t!("Yeni sekmede aç"), icon(L::Plus), move |w, cx| {
                         let _ = m.update(cx, |ws, cx| ws.open_bookmark(&t, Some(false), w, cx));
@@ -694,7 +711,13 @@ fn bookmark_items(me: WeakEntity<Workspace>, list: &[Bookmark]) -> Vec<Item> {
         .map(|b| match b {
             Bookmark::Link { name, target } => {
                 let (m, t) = (me.clone(), target.clone());
-                let icon = if bookmarks::local_path(target).is_some() { MenuIcon::Lucide(L::Folder) } else { MenuIcon::Lucide(L::Globe) };
+                let icon = if bookmarks::tag_id(target).is_some() {
+                    MenuIcon::Lucide(L::Tag)
+                } else if bookmarks::local_path(target).is_some() {
+                    MenuIcon::Lucide(L::Folder)
+                } else {
+                    MenuIcon::Lucide(L::Globe)
+                };
                 Item::action(name.clone(), icon, move |w, cx| {
                     let _ = m.update(cx, |ws, cx| ws.open_bookmark(&t, None, w, cx));
                 })

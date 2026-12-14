@@ -1629,6 +1629,8 @@ pub struct FolderView {
     marquee_scrolling: bool,
     /// Type-to-select buffer and when it was last extended.
     typeahead: (String, Instant),
+    /// When the first `g` of Vim's `gg` was pressed (issue 2334, Settings > Files > "Vim keys").
+    vim_g: Option<Instant>,
     _rename_sub: Option<Subscription>,
     /// Pending WinUI-style content transition armed on navigation and started when content arrives.
     pending_nav_anim: Option<crate::nav_anim::NavTransition>,
@@ -1954,6 +1956,7 @@ impl FolderView {
             marquee_over: 0.,
             marquee_scrolling: false,
             typeahead: (String::new(), Instant::now()),
+            vim_g: None,
             recycle: None,
             _bin_sub: None,
             disk_usage: None,
@@ -2166,6 +2169,14 @@ impl FolderView {
         }
         self.arm_nav_anim(anim_kind);
         self.history.navigate(to);
+        self.filter.query.clear();
+        self.load(cx);
+    }
+
+    /// A search refined as it is typed (issue 2709): the search shown is replaced by `to` without a step in Back's history, and the
+    /// focus stays in the search box.
+    pub fn replace_search(&mut self, to: Location, cx: &mut Context<Self>) {
+        self.history.replace_current(to);
         self.filter.query.clear();
         self.load(cx);
     }
@@ -2438,6 +2449,8 @@ impl FolderView {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .when(dim, |d| d.opacity(0.6))
+                    // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                    .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                     .child(crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())))
                     .into_any_element(),
@@ -2651,6 +2664,26 @@ impl FolderView {
             if open {
                 let _ = this.update(cx, |v, cx| v.refresh(cx));
             }
+        })
+        .detach();
+    }
+
+    /// "Continue" on a local folder that answered Access denied (issue 2723): asks first, saying that the folder's permissions
+    /// change for good, then Windows asks too (UAC); the signed-in account gets read access to the folder and what it holds, and
+    /// the folder is read again.
+    fn grant_folder_access(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let msg = t!("Windows yönetici onayı isteyecek ve hesabınıza bu klasörü ve içindekileri okuma izni verecek. Klasörün izinleri kalıcı olarak değişir.").to_string();
+        let rx = crate::prompt::ask(t!("Bu klasöre kalıcı erişim verilsin mi?"), format!("{}\n\n{msg}", dir.display()), window, cx);
+        cx.spawn(async move |this, cx| {
+            if !rx.await.unwrap_or(false) {
+                return;
+            }
+            let outcome = cx.background_spawn(async move { rf_win::grant_access::grant_read(&dir) }).await;
+            let _ = this.update(cx, |v, cx| match outcome {
+                rf_win::grant_access::Outcome::Declined => {}
+                rf_win::grant_access::Outcome::Done => v.refresh(cx),
+                rf_win::grant_access::Outcome::Failed => v.show_error(t!("Klasöre erişim verilemedi").to_string(), cx),
+            });
         })
         .detach();
     }
@@ -6024,6 +6057,8 @@ impl FolderView {
                 .line_height(px(self.name_line))
                 .text_center()
                 .when(dim, |d| d.opacity(0.6))
+                // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .children(rtl_grid_lines(&self.row_label(e, ext_display, renamed.as_ref()), tile_w - px(12.), window).into_iter().map(|line| {
                     div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(&line))
@@ -6039,6 +6074,8 @@ impl FolderView {
                 // cut at both ends by the tile ("ding Page HTML Tem"), which reads as a broken name
                 .text_ellipsis()
                 .when(dim, |d| d.opacity(0.6))
+                // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .child(crate::rtl::display_text(&self.row_label(e, ext_display, renamed.as_ref())))
                 .into_any_element(),
@@ -6144,7 +6181,7 @@ impl FolderView {
                         .min_w_0()
                         .gap(px(CARD_LINE_GAP))
                         // (with Explorer's measures the name is in the list's 12 px and not heavier, as Explorer's Content and Tiles views write it)
-                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
                         .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().line_height(px(CARD_FACT_LINE)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                 )
                 .children(mark),
@@ -6165,6 +6202,8 @@ impl FolderView {
                         .text_size(list_text)
                         .whitespace_nowrap()
                         .when(dim, |d| d.opacity(0.6))
+                        // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                        .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(stem)))
                         .when(!ext.is_empty(), |d| d.child(div().flex_shrink_0().child(ext.to_string())))
@@ -7129,6 +7168,29 @@ impl FolderView {
         }
     }
 
+    /// Settings > Files > "Vim keys" (issue 2334): the Normal-mode keys of the file list. Whether the key was one of them. Only
+    /// the list sees them: a text field or the rename box has the keys while it has the focus.
+    fn vim_key(&mut self, ev: &KeyDownEvent, now: Instant, cx: &mut Context<Self>) -> bool {
+        let Some(ch) = ev.keystroke.key_char.as_deref() else { return false };
+        let g_pending = self.vim_g.take().is_some_and(|at| now.duration_since(at) <= std::time::Duration::from_millis(900));
+        match ch {
+            "j" => self.move_cursor(self.row_step(), false, cx),
+            "k" => self.move_cursor(-self.row_step(), false, cx),
+            "h" | "-" => self.up(cx),
+            "l" => {
+                if let Some(ei) = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()) {
+                    self.open_entry(ei, cx);
+                }
+            }
+            "G" => self.move_cursor(isize::MAX / 2, false, cx),
+            "g" if g_pending => self.move_cursor(isize::MIN / 2, false, cx),
+            "g" => self.vim_g = Some(now),
+            "/" => cx.emit(FolderEvent::StartSearch(String::new())),
+            _ => return false,
+        }
+        true
+    }
+
     /// Explorer-style type-ahead: typing selects the next item whose name starts with the typed text.
     fn on_typeahead(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
@@ -7157,6 +7219,10 @@ impl FolderView {
             return;
         }
         let now = Instant::now();
+        if cx.global::<crate::settings::Settings>().vim_keys && !altgr && self.vim_key(ev, now, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Space: Quick Look — unless a type-ahead name is being typed ("my file")
         if ev.keystroke.key == "space" && !m.shift {
             let typing = !self.typeahead.0.is_empty() && now.duration_since(self.typeahead.1) <= std::time::Duration::from_millis(900);
@@ -9245,6 +9311,8 @@ impl FolderView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .when(dim, |d| d.opacity(0.6))
+                        // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                        .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(name.clone());
                     if arriving.iter().any(|n| n.eq_ignore_ascii_case(&e.name)) {
@@ -9502,7 +9570,30 @@ impl FolderView {
         // Details and Grid get a scrollbar over the list (Columns has one list per column).
         let mut list_body = false;
         let body: AnyElement = if let Some(err) = &self.error {
-            empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element()
+            // (issue 2723: a local folder that shuts this account out offers File Explorer's "Continue", with its own switch)
+            let grant = (cx.global::<crate::settings::Settings>().offer_folder_access
+                && *err == rf_win::listing::ListError::AccessDenied.to_string())
+            .then(|| self.location().path().filter(|d| rf_win::grant_access::is_drive_path(d)).map(Path::to_path_buf))
+            .flatten();
+            match grant {
+                Some(dir) => empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı"))
+                    .child(
+                        div()
+                            .id("grant-folder-access")
+                            .mt_2()
+                            .px_4()
+                            .py_1()
+                            .rounded(px(4.))
+                            .bg(p.accent)
+                            .text_color(p.accent_text)
+                            .cursor_pointer()
+                            .hover(|d| d.opacity(0.9))
+                            .child(t!("Devam"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.grant_folder_access(dir.clone(), window, cx))),
+                    )
+                    .into_any_element(),
+                None => empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element(),
+            }
         } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD {
             let text = self.search_stage.map_or_else(|| t!("Yükleniyor…").to_string(), |s| s.text().to_string());
             empty_state(p, L::LoaderCircle, text, "").into_any_element()
@@ -11625,7 +11716,7 @@ fn same_root(root: &Path, path: &Path) -> bool {
     r.len() == 2 && r.ends_with(':') && r == norm(path)
 }
 
-fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> impl IntoElement {
+fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> Div {
     v_flex()
         .flex_1()
         .size_full()

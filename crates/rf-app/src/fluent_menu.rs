@@ -1274,6 +1274,7 @@ impl Render for LevelView {
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             .text_color(p.text)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.menu.update(cx, |m, cx| m.on_key(ev, window, cx));
@@ -1855,6 +1856,8 @@ impl MenuView {
     /// `column`: the level reserves the leading tick column (liquid look, some row ticked).
     fn render_row(&self, level: usize, ix: usize, item: &Item, column: bool, side_col: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let highlighted = self.hl == Some((level, ix)) || self.open.get(level) == Some(&ix);
+        // the row the keyboard is on, for a screen reader (issue 2346)
+        let keyed = self.hl == Some((level, ix));
         let m = liquid::metrics(self.liquid);
         match item {
             // (no row shrinks: in a level that scrolls, the list squeezed its rows to fit instead, and a submenu then opened beside
@@ -1872,15 +1875,19 @@ impl MenuView {
             }
             // a row a shell extension painted (Bandizip's archive preview, Honeyview's thumbnail): its picture, highlighted and
             // clicked as any row
-            Item::Action { icon: MenuIcon::Picture(cell), enabled, .. } if cell.borrow().waiting.is_none() => {
+            Item::Action { icon: MenuIcon::Picture(cell), enabled, label, .. } if cell.borrow().waiting.is_none() => {
                 let enabled = *enabled;
                 let pic = cell.borrow().clone();
+                let label = label.clone();
                 // laid out as `row_content` lays a row out (its padding, the leading column when the level has one: for its ticks,
                 // or for the side buttons, but in compact menus), with the start of the painting where the other rows' icons start
                 let lead = (self.liquid && column) || (side_col && !crate::settings::compact_menus());
                 let pad = row_padding();
                 div()
                     .id(("mr", level * 1000 + ix))
+                    .role(Role::MenuItem)
+                    .when(!label.is_empty(), |d| d.aria_label(label))
+                    .when(keyed, |d| d.aria_active_descendant())
                     .h(px(item.height(&m)))
                     .flex_shrink_0()
                     .flex()
@@ -1958,6 +1965,10 @@ impl MenuView {
                 };
                 div()
                     .id(("mr", level * 1000 + ix))
+                    .role(if *checked { Role::MenuItemCheckBox } else { Role::MenuItem })
+                    .aria_label(label.clone())
+                    .when(*checked, |d| d.aria_toggled(Toggled::True))
+                    .when(keyed, |d| d.aria_active_descendant())
                     .h(px(m.row_h))
                     .flex_shrink_0()
                     // (the liquid highlight is the capsule behind the rows, not a fill of the row)
@@ -1976,6 +1987,8 @@ impl MenuView {
                     let run = h.run.clone();
                     h_flex()
                         .id(("mr-half", (level * 1000 + ix) * 2 + k))
+                        .role(Role::MenuItem)
+                        .aria_label(h.label.clone())
                         .flex_1()
                         .min_w_0()
                         .h(px(if m.hl_h > 0.0 { m.hl_h } else { m.row_h - 4.0 }))
@@ -2021,6 +2034,10 @@ impl MenuView {
             }
             Item::Sub { label, icon, hint, .. } => div()
                 .id(("mr", level * 1000 + ix))
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .aria_expanded(self.open.get(level) == Some(&ix))
+                .when(keyed, |d| d.aria_active_descendant())
                 .h(px(m.row_h))
                 .flex_shrink_0()
                 .when(!self.liquid, |d| d.rounded(px(4.)).when(highlighted, |d| d.bg(p.hover)))
@@ -2372,7 +2389,9 @@ impl MenuView {
         let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
-            v_flex().id(("menu-list", lv)).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
+            // (what a screen reader reads: a menu of named items, the highlighted one announced as it moves; issue 2346: NVDA read
+            // nothing of the menus)
+            v_flex().id(("menu-list", lv)).role(Role::Menu).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
         // the leading tick column: only in the liquid look, only when some row of this level is ticked
         let column = liquid::has_tick_column(self.liquid, items.iter().any(|i| matches!(i, Item::Action { checked: true, .. })));
         // the leading side column: when some row of this level has a side button

@@ -47,6 +47,18 @@ choose Settings › Appearance › Background material › Solid to see a theme'
 A ready example: [`docs/themes/Solarized`](themes/Solarized/theme.toml) holds Solarized Dark and Light. Copy the
 `Solarized` folder into the themes folder and pick it.
 
+### Names coloured by extension: `[extension_colors]`
+
+The same file may colour the names of files by their extension in every view, one extension at a time or in groups
+under a name of your own. `folder` stands for folders. The colour is the same in dark and light mode.
+
+```toml
+[extension_colors]
+pdf = "#E81123"
+images = { color = "#4CAF50", extensions = ["png", "jpg", "jpeg", "gif", "webp", "svg"] }
+code = { color = "#DEA584", extensions = ["rs", "py", "js", "ts", "json"] }
+```
+
 ## Icons: `icons\`
 
 Pictures in `.svg`, `.png` or `.ico`, named for what they stand for:

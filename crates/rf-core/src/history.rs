@@ -302,6 +302,11 @@ impl History {
         }
         self.forward.clear();
     }
+    /// Puts `to` in the current place without a step in the history: a search refined as it is typed (issue 2709) is one place to
+    /// go Back from, not one per letter.
+    pub fn replace_current(&mut self, to: Location) {
+        self.current = to.cleaned();
+    }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }
@@ -348,6 +353,17 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_refined_while_typing_is_one_step_back() {
+        let dir = Location::Path(PathBuf::from(r"C:\work"));
+        let mut h = History::new(dir.clone());
+        h.navigate(Location::Search { root: PathBuf::from(r"C:\work"), query: "re".into() });
+        h.replace_current(Location::Search { root: PathBuf::from(r"C:\work"), query: "report".into() });
+        assert_eq!(h.current(), &Location::Search { root: PathBuf::from(r"C:\work"), query: "report".into() });
+        assert_eq!(h.back(), Some(&dir));
+        assert!(!h.can_back());
+    }
 
     #[test]
     fn desktop_icons_open_here() {

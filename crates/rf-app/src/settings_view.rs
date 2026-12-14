@@ -1928,10 +1928,21 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 p,
                 s.language,
                 std::iter::once((Lang::System, t!("Sistem ayarını kullan").to_string()))
-                    .chain(Lang::all().into_iter().map(|l| (l, l.native_name().to_string())))
+                    // (a right-to-left language chosen with the switch below stays in the list after the switch is turned off)
+                    .chain(Lang::all_with(s.rtl_languages || s.language.is_rtl()).into_iter().map(|l| {
+                        let name = if l.is_rtl() { format!("{} ({})", l.native_name(), t!("deneysel")) } else { l.native_name().to_string() };
+                        (l, name)
+                    }))
                     .collect(),
                 |s, v| s.language = v,
             ),
+        ),
+        card(
+            p,
+            L::FlaskConical,
+            t!("Sağdan sola yazılan diller (deneysel)"),
+            Some(t!("Dil listesinde Arapça, İbranice ve Farsça da görünür. Pencere henüz soldan sağa çizilir: karışık metinlerin sırası ve uzun metinlerin satırları bozuk görünebilir")),
+            sw("rtl-langs", p, s.rtl_languages, |s, v| s.rtl_languages = v),
         ),
         card(
             p,
@@ -2201,6 +2212,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Çift bölmede sekmede iki bölmenin klasörü"),
         Some(t!("Çift bölmeli sekme başlığında her iki bölmenin klasörünü gösterir (sol bölme önce); etkin bölmenin kısmı vurgulanır")),
         sw("dual-tab-titles", p, s.dual_pane_tab_titles, |s, v| s.dual_pane_tab_titles = v),
+    ));
+    v.push(card(
+        p,
+        L::Square,
+        t!("Çift bölmede etkin bölmenin çerçevesi"),
+        Some(t!("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir")),
+        sw("dual-outline", p, s.dual_pane_outline, |s, v| s.dual_pane_outline = v),
     ));
     v.push(card(
         p,
@@ -3591,6 +3609,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.")),
             sw("sidebar-rail", p, s.sidebar_rail, |s, v| s.sidebar_rail = v),
         )),
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelRight,
+            t!("Kenar çubuğu sağda"),
+            Some(t!("Kenar çubuğu pencerenin sol kenarı yerine sağ kenarında durur; pencerenin geri kalanı yerinde kalır")),
+            sw("sidebar-right", p, s.sidebar_right, |s, v| s.sidebar_right = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows2,
@@ -3843,6 +3868,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 })
                 .collect()
         }),
+    )));
+    // (issue 2503: text that reads too bold, a step lighter)
+    v.push((ag(AppearanceGroup::Text), card(
+        p,
+        L::Type,
+        t!("İnce yazı"),
+        Some(t!("Yazıları yazı tipinin normal kalınlığından bir adım ince çizer")),
+        sw("light-text", p, s.light_text, |s, v| s.light_text = v),
     )));
     // the text size (issue 89): smaller for a low-resolution screen, larger to read more easily
     v.push((ag(AppearanceGroup::Text), card(
@@ -4904,6 +4937,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     ));
+    // (issue 2334: an optional Vim-style navigation of the list)
+    v.push(card(
+        p,
+        L::Keyboard,
+        t!("Vim tuşları"),
+        Some(t!("Dosya listesinde j ve k aşağı ve yukarı gider, h ve - üst klasöre çıkar, l klasörü açar, gg ve G ilk ve son öğeye gider, / arama kutusunu açar")),
+        sw("vim-keys", p, s.vim_keys, |s, v| s.vim_keys = v),
+    ));
     v.push(card(
         p,
         L::Keyboard,
@@ -4933,6 +4974,21 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Adres çubuğunda klasörlerin gerçek adları"),
         Some(t!("Yol, Windows'un çevirdiği adlar yerine diskteki adlarla gösterilir (Users, Documents…), programların ve komutların kullandığı gibi")),
         sw("addr-real", p, s.address_real_names, |s, v| s.address_real_names = v),
+    ));
+    v.push(card(
+        p,
+        L::ArrowDown,
+        t!("Adres önerisi oklarla kutuya yazılsın"),
+        Some(t!("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi")),
+        sw("addr-arrows-fill", p, s.address_arrows_fill, |s, v| s.address_arrows_fill = v),
+    ));
+    // (issue 2723: File Explorer's "Continue" for a folder whose permissions shut this account out)
+    v.push(card(
+        p,
+        L::ShieldCheck,
+        t!("Erişim reddedilen klasörde Devam düğmesi"),
+        Some(t!("Yerel bir klasör açılamadığında, yönetici onayıyla hesabınıza o klasörü ve içindekileri okuma izni verir; klasörün izinleri kalıcı olarak değişir")),
+        sw("offer-folder-access", p, s.offer_folder_access, |s, v| s.offer_folder_access = v),
     ));
     part_at(v.len(), Sub::FilesArchives);
     v.push(card(
@@ -5049,6 +5105,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Aramada Windows dizinini kullan"),
         Some(t!("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır")),
         sw("search-index", p, s.search_index, |s, v| s.search_index = v),
+    ));
+    // (issue 2709: "it only searches the base folder im in, not subfolders like explorer does")
+    v.push(card(
+        p,
+        L::FolderSearch,
+        t!("Yazarken alt klasörlerde de ara"),
+        Some(t!("Arama kutusu, yazmayı bıraktıktan yarım saniye sonra alt klasörleri de arar, Dosya Gezgini'ndeki gibi; kapalıyken yazmak bu klasörü süzer, Enter alt klasörleri arar")),
+        sw("search-subfolders-live", p, s.search_subfolders_live, |s, v| s.search_subfolders_live = v),
     ));
     // while a drive's first build runs, keep the status line moving: the entries counted so far
     // change every second or two, and a share can take minutes (issue 736's progress display)
