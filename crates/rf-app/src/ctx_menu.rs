@@ -724,7 +724,7 @@ impl FolderView {
         }
         // the converter's rows (pictures, archives, text and documents, PDF pages, tables, audio, video): the same rows the convert
         // ring offers while dragging
-        if mp.convert && !in_archive && let Some(rows) = convert_rows(items) {
+        if mp.convert && !in_archive && let Some(rows) = convert_rows(items).or_else(|| folder_convert_rows(items)) {
             push_opt("convert", Item::sub(t!("Dönüştür"), icon(L::Replace), rows), &mut v, &mut demoted);
         }
         // a .torrent file, with HyperDownload installed: downloaded next to it
@@ -1832,6 +1832,28 @@ fn convert_menu(items: &[PathBuf], targets: &[rf_convert::PictureFormat]) -> Vec
     rows.push(Item::Separator);
     rows.push(Item::action(t!("Shift+tık: seçenekler"), MenuIcon::None, |_, _| {}).enabled(false));
     rows
+}
+
+/// The "Dönüştür" rows of a selection of folders: their pictures into each picture format, with the options kept as the format's
+/// defaults (Shift+click on a picture's row keeps them). None unless every item is a folder; a few folders only, each asked of the
+/// disk as the menu is built (issue 1151).
+fn folder_convert_rows(items: &[PathBuf]) -> Option<Vec<Item>> {
+    if items.is_empty() || items.len() > 32 || !items.iter().all(|p| p.is_dir()) {
+        return None;
+    }
+    let rows = rf_convert::PictureFormat::ALL
+        .iter()
+        .map(|&format| {
+            let folders = items.to_vec();
+            Item::action(format.label(), icon(L::FileImage), move |_, cx| {
+                let options = crate::convert_defaults::rows(cx, &format!("picture:{}", format.label()), 4)
+                    .map(|v| convert_options(v[0], v[1], v[2], v[3]))
+                    .unwrap_or_default();
+                crate::status_center::convert_folder_pictures(cx, folders.clone(), format, options);
+            })
+        })
+        .collect();
+    Some(rows)
 }
 
 /// The qualities and the longest sides the options dialog offers.

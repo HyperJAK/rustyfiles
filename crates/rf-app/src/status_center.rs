@@ -1603,8 +1603,48 @@ pub fn compress_level(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std:
 /// number. The files run a few at a time; one that cannot be read is named when the work ends, and the others are still made.
 pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
     let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&sources), format.label());
+    convert_pictures_of(cx, title, move || Ok(sources), format, options);
+}
+
+/// [`convert_pictures`] for the pictures right inside each of `folders` (not in their subfolders), each written next to itself
+/// (issue 1151: a right click on a folder converts its pictures). The folders are read in the work, off the interface's thread.
+pub fn convert_folder_pictures(cx: &mut App, folders: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
+    let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&folders), format.label());
+    convert_pictures_of(
+        cx,
+        title,
+        move || {
+            let mut files = Vec::new();
+            for dir in &folders {
+                for e in std::fs::read_dir(dir)?.flatten() {
+                    if e.file_type().is_ok_and(|t| t.is_file()) {
+                        files.push(e.path());
+                    }
+                }
+            }
+            files.sort();
+            let pictures = rf_convert::pictures_to_convert(&files, format);
+            if pictures.is_empty() {
+                anyhow::bail!("{}", t!("Klasörde dönüştürülecek resim yok."));
+            }
+            Ok(pictures)
+        },
+        format,
+        options,
+    );
+}
+
+/// The work of [`convert_pictures`], with the files to convert found by `sources` once the work has begun.
+fn convert_pictures_of(
+    cx: &mut App,
+    title: String,
+    sources: impl FnOnce() -> anyhow::Result<Vec<std::path::PathBuf>> + Send + 'static,
+    format: rf_convert::PictureFormat,
+    options: rf_convert::PictureOptions,
+) {
     let (reread, noted) = reread_after();
     start_with(cx, title, move |t| {
+        let sources = sources()?;
         noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         let convert = |source: &std::path::Path| crate::convert_cli::menu_picture(source, format, &options);
