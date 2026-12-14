@@ -791,13 +791,24 @@ impl MiddleIsland {
             &self.rest_items
         };
         let mut targets = Vec::new();
+        let mut last_app = None;
         for (item, &(x, w)) in self.items.iter().zip(spans) {
             let DockItem::App(a) = item else { continue };
             let (left, right) = min_target_span(glass.left, x, w, unit);
             let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
+            last_app = Some([r.left, r.top, r.right, r.bottom]);
             targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
         }
         rf_win::shellhost::shellhook::set_min_targets(self.mon.0, targets);
+        // (issue 2759: a window this island does not list yet - one opened while auto-hide kept the island out of sight, where it
+        // draws no frames - flies to the last app icon, or the middle of the glass, instead of fading out)
+        let fallback = last_app.or_else(|| {
+            let mid = (glass.left + glass.right) / 2;
+            let half = (glass.bottom - glass.top) / 2;
+            let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(mid - half, glass.top, mid + half, glass.bottom), edge);
+            Some([r.left, r.top, r.right, r.bottom])
+        });
+        rf_win::shellhost::shellhook::set_min_fallback(self.mon.0, fallback);
     }
 
     /// The centre of item `ix` at rest, device px in screen coordinates: the rest glass's left edge plus the rest layout's distance from it.

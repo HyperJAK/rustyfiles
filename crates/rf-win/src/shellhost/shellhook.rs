@@ -105,6 +105,61 @@ pub fn set_min_targets(island: u32, targets: Vec<(isize, [i32; 4])>) {
     }
 }
 
+/// Where a window that no island lists yet minimizes to, per island: the last app icon (or the middle of the glass when there is
+/// none). (issue 2759: an island that is out of sight, auto-hide having put it away, draws no frames and so never hears of the windows
+/// opened since; those windows faded out instead of flying to the dock.)
+static MIN_FALLBACKS: std::sync::Mutex<Vec<(u32, [i32; 4])>> = std::sync::Mutex::new(Vec::new());
+
+/// The island `island` says where a window it does not list yet should go (`None`: nowhere, it is gone).
+pub fn set_min_fallback(island: u32, place: Option<[i32; 4]>) {
+    let mut all = MIN_FALLBACKS.lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|(i, _)| *i != island);
+    if let Some(r) = place {
+        all.push((island, r));
+    }
+}
+
+/// The place a window minimizes to on the dock: [`min_target`]; else the icon of another window of the same program
+/// (`same_app`), which a hidden island does not see the new window of (issue 2759); else the fallback place of the island on the
+/// window's monitor. `None`: no island to fly to.
+pub fn dock_min_target(
+    all: &[(u32, Vec<(isize, [i32; 4])>)],
+    fallbacks: &[(u32, [i32; 4])],
+    hwnd: isize,
+    same_app: &dyn Fn(isize) -> bool,
+    on_windows_monitor: &dyn Fn(&[i32; 4]) -> bool,
+) -> Option<[i32; 4]> {
+    if let Some(r) = min_target(all, hwnd, on_windows_monitor) {
+        return Some(r);
+    }
+    let kin: Vec<[i32; 4]> = all.iter().flat_map(|(_, list)| list.iter()).filter(|(h, _)| *h != hwnd && same_app(*h)).map(|(_, r)| *r).collect();
+    if let Some(r) = kin.iter().find(|r| on_windows_monitor(r)).or(kin.first()) {
+        return Some(*r);
+    }
+    fallbacks.iter().map(|(_, r)| *r).find(|r| on_windows_monitor(r))
+}
+
+/// Where the dock would fly window `hwnd` to (see [`dock_min_target`]), screen px. For the shell hooks of this process.
+pub(crate) fn dock_min_rect(hwnd: windows::Win32::Foundation::HWND) -> Option<[i32; 4]> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let same = |r: &[i32; 4]| MonitorFromPoint(POINT { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 }, MONITOR_DEFAULTTONEAREST) == mon;
+        let pid_of = |h: HWND| {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            pid
+        };
+        let mine = pid_of(hwnd);
+        let same_app = |h: isize| mine != 0 && pid_of(HWND(h as *mut _)) == mine;
+        let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
+        let fallbacks = MIN_FALLBACKS.lock().unwrap_or_else(|p| p.into_inner());
+        dock_min_target(&all, &fallbacks, hwnd.0 as isize, &same_app, &same)
+    }
+}
+
 /// The icon a window minimizes to: of the islands that show it, the one for which `on_windows_monitor` holds (the island on the
 /// monitor the window is on), else the first. `None`: no island shows this window.
 pub fn min_target(all: &[(u32, Vec<(isize, [i32; 4])>)], hwnd: isize, on_windows_monitor: &dyn Fn(&[i32; 4]) -> bool) -> Option<[i32; 4]> {
@@ -119,17 +174,12 @@ pub fn min_target(all: &[(u32, Vec<(isize, [i32; 4])>)], hwnd: isize, on_windows
 /// Answers `HSHELL_GETMINRECT`: fills the 16-bit rectangle in and says so. `false`: not a window of ours to place (Windows does
 /// as it would alone).
 unsafe fn answer_min_rect(lp: isize) -> bool {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
     if lp == 0 {
         return false;
     }
     unsafe {
         let info = &mut *(lp as *mut ShellHookMinRect);
-        let mon = MonitorFromWindow(info.hwnd, MONITOR_DEFAULTTONEAREST);
-        let same = |r: &[i32; 4]| MonitorFromPoint(POINT { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 }, MONITOR_DEFAULTTONEAREST) == mon;
-        let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
-        match min_target(&all, info.hwnd.0 as isize, &same) {
+        match dock_min_rect(info.hwnd) {
             Some(r) => {
                 info.rc = pack_small_rect(r);
                 log::info!("shell hook: window {:#x} minimizes to {r:?}", info.hwnd.0 as isize);
@@ -461,6 +511,24 @@ mod min_target_tests {
         // a window no island shows is not ours to place
         assert_eq!(min_target(&all, 99, &on_home), None);
         assert_eq!(min_target(&[], 11, &on_home), None);
+    }
+
+    #[test]
+    fn a_window_no_island_lists_yet_flies_to_its_programs_icon_or_the_dock() {
+        use super::dock_min_target;
+        let home = [900, 1366, 960, 1448];
+        let all = vec![(0u32, vec![(11isize, home)])];
+        let fallbacks = vec![(0u32, [1200, 1366, 1260, 1448])];
+        let on_home = |r: &[i32; 4]| r[0] < 2560;
+        let on_second = |r: &[i32; 4]| r[0] >= 2560;
+        // listed: its own icon
+        assert_eq!(dock_min_target(&all, &fallbacks, 11, &|_| false, &on_home), Some(home));
+        // (issue 2759) a new window of the same program: that program's icon
+        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|h| h == 11, &on_home), Some(home));
+        // a new program: the island's place for it on the window's monitor
+        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|_| false, &on_home), Some([1200, 1366, 1260, 1448]));
+        // no island on that monitor: not ours to place
+        assert_eq!(dock_min_target(&all, &fallbacks, 42, &|_| false, &on_second), None);
     }
 
     #[test]
