@@ -366,6 +366,9 @@ struct Dock {
     /// The bands (device px) told to this monitor's work area lately, newest first (`monitors::remember_band`); empty for the home dock,
     /// whose band is the desktop toolbar's.
     told_bands: Vec<i32>,
+    /// How wide the launchers of a secondary dock's left island are (dock units; 0 without them, [`set_left_room`]): the search field gives
+    /// way to a button with them taken into account (issue 912).
+    left_room: f32,
     /// Auto-hide: the islands are away below the screen's edge ([`autohide_step`]).
     tucked: bool,
     /// Auto-hide: when the pointer was last over the dock (or a panel of it was open).
@@ -486,6 +489,7 @@ impl Host {
         let vertical = self.prefs.position == DockEdge::Right;
         let (left_field, right_with_bell) = plan::secondary_lengths(vertical, Search::Field, self.clock_width, true);
         let (left_button, _) = plan::secondary_lengths(vertical, Search::Button, self.clock_width, true);
+        let (left_field, left_button) = (left_field + dock.left_room, left_button + dock.left_room);
         monitors::content(
             false,
             &Wants {
@@ -648,6 +652,14 @@ pub fn side_unit(cx: &App) -> Option<f32> {
 /// [`side_unit`] for the dock on this monitor.
 pub fn side_unit_on(mon: MonId, cx: &App) -> Option<f32> {
     cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.side_unit)
+}
+
+/// How wide the launchers of a secondary dock's left island are (dock units): what the dock still has room for is worked out with them
+/// (`Host::content_of`). The island itself asks for its width ([`set_width`]).
+pub fn set_left_room(mon: MonId, room: f32, cx: &mut App) {
+    if let Some(dock) = host_mut(cx).and_then(|h| h.dock_mut(mon)) {
+        dock.left_room = room;
+    }
 }
 
 /// What the left island needs to decide whether its weather has room for the condition line: the display's width (the work area) and
@@ -1678,6 +1690,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        left_room: 0.0,
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
@@ -2836,6 +2849,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        left_room: 0.0,
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
     if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {
