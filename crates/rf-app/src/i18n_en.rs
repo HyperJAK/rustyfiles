@@ -3539,5 +3539,8 @@ pub const EN: &[(&str, &str)] = &[
     // PDFs in the preview pane with our own viewer (issue 1165)
     ("PDF'leri önizlemede kendi görüntüleyicimizle göster", "Show PDFs in the preview with rustyfiles' own viewer"),
     ("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır", "DirectLook's PDF viewer is used instead of Windows' PDF handler (Edge's on most PCs)"),
+    // Staying visible to screen capture (issue 2513)
+    ("Ekran paylaşımında ve uzak masaüstünde görünür kal", "Stay visible to screen sharing and remote desktop"),
+    ("Cam görünümü pencereleri ancak ekran yakalamadan gizleyerek çizebildiğinde cam çizilmez, pencere düz arka planla kalır. Ekran görüntüleri, kayıtlar, ekran paylaşımı ve uzak masaüstü programları rustyfiles'ı görür.", "Where the glass could only be drawn by hiding the windows from screen capture, it is not drawn and the window keeps a plain backdrop. Screenshots, recordings, screen sharing and remote desktop tools see rustyfiles."),
 ];
 

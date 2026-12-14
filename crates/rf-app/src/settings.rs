@@ -1513,6 +1513,10 @@ pub struct Settings {
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
     /// the window until it is in front again or the pointer is over it (`rf_win::glass::set_freeze_when_behind`). Off by default.
     pub hg_freeze_behind: bool,
+    /// Keep rustyfiles' windows visible to screen capture, screen sharing and remote desktop tools: a glass that could only be drawn by
+    /// hiding its window from capture is not drawn, the window keeps its plain backdrop (`rf_win::glass::set_stay_in_capture`, issue
+    /// 2513). Off by default.
+    pub glass_stay_in_capture: bool,
     /// Pointer motion blur: fading copies of the pointer along its path while the mouse moves fast, on every screen and over every
     /// program, drawn by a helper process (`cursor_blur`; the design: notes/design/2026-12-13-imlec-bulanikligi.md). Off by default.
     pub cursor_blur: bool,
@@ -2417,6 +2421,7 @@ impl Default for Settings {
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
+            glass_stay_in_capture: false,
             cursor_blur: false,
             cursor_blur_opacity: rf_win::cursor_blur::Params::default().opacity,
             cursor_blur_length: rf_win::cursor_blur::Params::default().length,
@@ -3326,6 +3331,7 @@ impl Settings {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
+        rf_win::glass::set_stay_in_capture(self.glass_stay_in_capture);
         gpui_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);

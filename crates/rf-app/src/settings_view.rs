@@ -6386,6 +6386,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Diskteki bir klasörü gösteren yeni bir Explorer penceresi, onu kim açmış olursa olsun (bir program ya da siz) kapanır ve aynı yer rustyfiles'ta açılır. Bu Bilgisayar ve Denetim Masası gibi disk dışı yerler Explorer'da kalır. rustyfiles çalışırken geçerlidir.")),
             sw("catch-explorer", p, s.catch_explorer_windows, |s, v| s.catch_explorer_windows = v),
         ),
+        // (issue 2513: a remote desktop tool saw none of rustyfiles' windows, the glass had hidden them from every capture)
+        card(
+            p,
+            L::Monitor,
+            t!("Ekran paylaşımında ve uzak masaüstünde görünür kal"),
+            Some(t!("Cam görünümü pencereleri ancak ekran yakalamadan gizleyerek çizebildiğinde cam çizilmez, pencere düz arka planla kalır. Ekran görüntüleri, kayıtlar, ekran paylaşımı ve uzak masaüstü programları rustyfiles'ı görür.")),
+            sw("stay-in-capture", p, s.glass_stay_in_capture, |s, v| s.glass_stay_in_capture = v),
+        ),
     ]);
     // The one switch for the jobs that need administrator rights (off by default; crate::admin_helper): Windows asks once when it is
     // turned on, and again when it is turned off (the helper and its task are removed then). Shown once a feature uses it
