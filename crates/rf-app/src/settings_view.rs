@@ -4472,7 +4472,22 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ),
         ),
         card(p, L::ArrowDownWideNarrow, t!("Azalan sırada"), None, sw("sort-desc", p, s.default_sort_desc, |s, v| s.default_sort_desc = v)),
-        card(p, L::FolderUp, t!("Önce klasörler"), None, sw("dirs-first", p, s.folders_first, |s, v| s.folders_first = v)),
+        card(
+            p,
+            L::FolderUp,
+            t!("Önce klasörler"),
+            None,
+            switch("dirs-first", p, s.folders_first, move |_, cx| {
+                // the folders already sorted once (each keeps its order in its layout) follow the switch too (issue 1536)
+                let (dirs, files) = {
+                    let s = cx.global::<Settings>();
+                    (s.folders_first, s.files_first)
+                };
+                let on = !dirs;
+                crate::layouts::replace_folder_order((dirs, !dirs && files), (on, !on && files), cx);
+                settings::update(cx, move |s| s.folders_first = on)
+            }),
+        ),
         card(
             p,
             L::ListTree,

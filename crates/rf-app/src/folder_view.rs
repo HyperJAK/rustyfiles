@@ -1704,12 +1704,22 @@ impl FolderView {
             let s = cx.global::<crate::settings::Settings>();
             (s.default_row_size, s.default_grid_size)
         };
+        // (and the folder order: issue 1536)
+        let mut default_order = {
+            let s = cx.global::<crate::settings::Settings>();
+            (s.folders_first, !s.folders_first && s.files_first)
+        };
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
             let s = cx.global::<crate::settings::Settings>();
             let sizes = (s.default_row_size, s.default_grid_size);
+            let order = (s.folders_first, !s.folders_first && s.files_first);
             let before = std::mem::replace(&mut default_sizes, sizes);
             if sizes != before {
                 this.default_sizes_changed(before, sizes, cx);
+            }
+            let before = std::mem::replace(&mut default_order, order);
+            if order != before {
+                this.default_order_changed(before, order, cx);
             }
             let s = cx.global::<crate::settings::Settings>();
             let (hidden, system, dot) = (s.show_hidden, s.show_system_files, !s.show_dot_files);
@@ -4367,6 +4377,35 @@ impl FolderView {
         }
         self.row_size = row;
         self.grid_size = grid;
+    }
+
+    /// Settings › "Folders first" / "Files first" changed: the remembered layouts that kept the old order take the new one, and
+    /// so does this list when it showed the old order (issue 1536: "Dir first always" after the switch was turned off).
+    fn default_order_changed(&mut self, before: (bool, bool), now: (bool, bool), cx: &mut Context<Self>) {
+        if (self.sort.dirs_first, self.sort.files_first) != before {
+            return;
+        }
+        // (a folder with a layout of its own shows the order kept there: the switch rewrote it, "Make this the default" did not)
+        let key = if cx.global::<crate::settings::Settings>().sync_layout {
+            Some(PathBuf::from(SHARED_LAYOUT))
+        } else {
+            own_layout_key(self.location())
+        };
+        let now = key.and_then(|k| crate::layouts::get(&k, cx)).map_or(now, |l| (l.dirs_first, l.files_first));
+        if now == before {
+            return;
+        }
+        let spec = SortSpec { dirs_first: now.0, files_first: now.1, ..self.sort };
+        if self.props_sort_spec_changed(spec, cx) {
+            return;
+        }
+        self.sort = spec;
+        self.sorted_cache = None;
+        self.invalidate_columns();
+        self.sortx_ensure(cx);
+        if !self.sortx_must_wait() {
+            self.rebuild_visible();
+        }
     }
 
     /// Per-folder memory: the user changed the view, sort or grouping of this folder.

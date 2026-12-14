@@ -220,6 +220,30 @@ pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
     .detach();
 }
 
+/// Settings › "Folders first" (or "Files first") changed from `before` to `now`: every remembered layout that kept the old order
+/// takes the new one. (issue 1536: each folder's layout saves the order with its sort, so once a folder had been sorted the switch
+/// did nothing there: folders stayed first whatever it said.) A folder given another order from its own Sort menu keeps it.
+pub fn replace_folder_order(before: (bool, bool), now: (bool, bool), cx: &mut App) {
+    if before == now {
+        return;
+    }
+    let s = store(cx);
+    let mut changed = false;
+    for l in s.map.values_mut() {
+        if (l.dirs_first, l.files_first) == before {
+            (l.dirs_first, l.files_first) = now;
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    s.dirty_gen += 1;
+    if let Some(f) = file() {
+        write_later(WriteJob::Layouts(f, s.map.clone()));
+    }
+}
+
 // ------------------------------------------------------------------ a folder's own Details columns
 
 /// The Details columns a folder was given in it (Settings › Layout › "Use the same layout and sorting in all folders" off; issue 755:
