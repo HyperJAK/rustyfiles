@@ -69,6 +69,10 @@ fn icon(l: L) -> MenuIcon {
 /// The lazy keys of the submenus the shell's worker leaves for later (`ShellItem::deferred` is the index).
 const DEFERRED_KEYS: [&str; rf_win::ctxmenu::MAX_DEFERRED] = ["shell-later-0", "shell-later-1", "shell-later-2", "shell-later-3"];
 
+/// How long the shell's part of a menu may take before its rows say it could not be loaded (issue 2756), and again for the submenus
+/// it leaves for later.
+const MENU_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// How long the pointer rests on an item before its menu is prepared (Settings › "Prepare the menu ahead").
 const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
 /// How long a prepared menu is used for a right click; older, it is built again.
@@ -198,12 +202,53 @@ impl FolderView {
         // Our own "Set as desktop background" stands for one picture: Windows' row of the same name goes then (issue 2007: both were
         // listed). With several pictures it stays, since Windows makes a slideshow of them and ours does not.
         let own_wallpaper = !background && items.len() == 1 && rf_win::fileactions::is_image(&items[0]);
+        let own_fallback = own.clone();
         let job = match self.prepared_menu.take() {
             Some(p) if !background && p.key == items && p.at.elapsed() < PREPARED_FOR => p.job,
             _ => start_menu_job(target, own, send_to, pkg_items, background),
         };
         let MenuJob { first: rx, later: rx_later } = job;
         let menu_weak = menu_view.downgrade();
+        // How far the worker got: 0 nothing yet, 1 the first part came and "Open with" is left for later, 2 the first part came, 3 all.
+        // A shell handler that never answers held "Open with", "Send to" and "Show more options" at "Loading..." for as long as the
+        // menu stayed open (issue 2756); past MENU_PATIENCE they say they could not be loaded, and still fill if the answer comes.
+        let got = Rc::new(std::cell::Cell::new(0u8));
+        {
+            let (got, me, menu_weak) = (got.clone(), me.clone(), menu_weak.clone());
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(MENU_PATIENCE).await;
+                let _ = cx.update(|cx| {
+                    let Some(m) = menu_weak.upgrade() else { return };
+                    if got.get() == 0 {
+                        log::warn!("shell menu: no answer in {} s", MENU_PATIENCE.as_secs());
+                        let own: Vec<OwnProgram> = own_fallback.into_iter().map(|p| (p, None)).collect();
+                        let open_with = with_own_programs(&me, own, Pending::Failed);
+                        m.update(cx, |m, cx| {
+                            m.set_pending("more", Pending::Failed, cx);
+                            m.set_pending("openwith", open_with, cx);
+                            m.set_pending("new", Pending::Failed, cx);
+                            m.set_pending("sendto", Pending::Failed, cx);
+                        });
+                    }
+                });
+                cx.background_executor().timer(MENU_PATIENCE).await;
+                let _ = cx.update(|cx| {
+                    let Some(m) = menu_weak.upgrade() else { return };
+                    if matches!(got.get(), 1 | 2) {
+                        log::warn!("shell menu: the submenus left for later did not come in {} s", 2 * MENU_PATIENCE.as_secs());
+                        m.update(cx, |m, cx| {
+                            if got.get() == 1 {
+                                m.set_pending("openwith", Pending::Failed, cx);
+                            }
+                            for key in DEFERRED_KEYS {
+                                m.set_pending(key, Pending::Failed, cx);
+                            }
+                        });
+                    }
+                });
+            })
+            .detach();
+        }
         cx.spawn(async move |_, cx| {
             let (result, own, targets, packaged) = rx.await.unwrap_or_else(|_| (Err("cancelled".into()), Vec::new(), Vec::new(), Vec::new()));
             let session = result.as_ref().ok().map(|(s, _)| *s);
@@ -248,10 +293,12 @@ impl FolderView {
                         }
                     });
                 }
+                got.set(if open_with_later.is_some() { 1 } else { 2 });
                 (open_with_later, own_later)
             });
             // the submenus left for later, filled by the worker right after the rest
             let filled = rx_later.await.unwrap_or_else(|_| Err("cancelled".into()));
+            got.set(3);
             let Some(session) = session else { return };
             let _ = cx.update(|cx| {
                 let Some(m) = menu_weak.upgrade() else { return };
