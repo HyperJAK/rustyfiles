@@ -376,6 +376,21 @@ pub fn placement_area(work: Rect, band: Option<Rect>, monitor: Rect) -> Rect {
     }
 }
 
+/// Like [`placement_area_on_edge`], but when `band` is `None` and Windows' taskbar is hidden
+/// (`taskbar_hidden`), a shrunk `work` edge is a leftover/unrecorded reserved band, so the
+/// islands still sit at `monitor`'s edge instead of floating above the reserved strip.
+pub fn placement_area_on_edge_with_taskbar(work: Rect, band: Option<Rect>, monitor: Rect, edge: DockEdge, taskbar_hidden: bool) -> Rect {
+    let w = edge_axes(work, edge);
+    let m = edge_axes(monitor, edge);
+    let b = band.map(|b| edge_axes(b, edge));
+    let placed = match b {
+        Some(b) if b.bottom > w.bottom && b.bottom <= m.bottom => Rect { bottom: b.bottom, ..w },
+        None if taskbar_hidden && w.bottom < m.bottom => Rect { bottom: m.bottom, ..w },
+        _ => w,
+    };
+    edge_axes(placed, edge)
+}
+
 pub fn placement_area_on_edge(work: Rect, band: Option<Rect>, monitor: Rect, edge: DockEdge) -> Rect {
     edge_axes(placement_area(edge_axes(work, edge), band.map(|b| edge_axes(b, edge)), edge_axes(monitor, edge)), edge)
 }
@@ -789,5 +804,19 @@ mod tests {
         assert!(sec.left.left >= secondary.left && sec.right.right <= secondary.right);
         assert!(sec.left.right + px(MIN_GAP, 0.85) <= sec.middle.left);
         assert!(sec.middle.right + px(MIN_GAP, 0.85) <= sec.right.left);
+    }
+
+    #[test]
+    fn hidden_taskbar_restores_reserved_edge_when_band_is_missing() {
+        let monitor = Rect::new(0, 0, 1920, 1080);
+        let shrunk_work = Rect::new(0, 0, 1920, 1016);
+        assert_eq!(
+            placement_area_on_edge_with_taskbar(shrunk_work, None, monitor, DockEdge::Bottom, true),
+            monitor
+        );
+        assert_eq!(
+            placement_area_on_edge_with_taskbar(shrunk_work, None, monitor, DockEdge::Bottom, false),
+            shrunk_work
+        );
     }
 }
