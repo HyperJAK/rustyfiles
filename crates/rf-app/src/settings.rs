@@ -1311,6 +1311,10 @@ pub struct Settings {
     /// Programs (lower-case names, "myapp.exe") whose Open / Save windows stay Windows' own (issue 371). Added with the dialog's
     /// own button, removed in Settings › Advanced; mirrored to the file the dialog DLL reads (`rf_dialog::proto::windows_apps_path`).
     pub dialog_windows_apps: Vec<String>,
+    /// Programs (lower-case names) whose Open / Save windows are rustyfiles' even when the program adds options of its own to the
+    /// dialog (issue 735: Edge's upload, Excel; those fell back to Windows' dialog). Empty by default; mirrored to the file the dialog
+    /// DLL reads (`rf_dialog::proto::custom_apps_path`).
+    pub dialog_custom_apps: Vec<String>,
     /// Last window placement: [x, y, width, height, maximized (0/1)].
     pub window: Option<[f32; 5]>,
     /// Display UUID and the normal window's origin relative to that display.
@@ -2254,6 +2258,7 @@ impl Default for Settings {
             dialog_folders: Default::default(),
             dialog_last_folders: Default::default(),
             dialog_windows_apps: Vec::new(),
+            dialog_custom_apps: Vec::new(),
             window: None,
             window_display: None,
             date_format: DatePref::Application,
@@ -3339,6 +3344,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     // the dialog DLL reads its per-app list from a file of its own (issue 371)
     if s.dialog_windows_apps != old.dialog_windows_apps {
         crate::picker::mirror_windows_apps(s.dialog_windows_apps.clone());
+    }
+    if s.dialog_custom_apps != old.dialog_custom_apps {
+        crate::picker::mirror_custom_apps(s.dialog_custom_apps.clone());
     }
     if s.state_api != old.state_api {
         crate::state_api::apply(s.state_api, cx);
