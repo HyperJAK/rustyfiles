@@ -1783,6 +1783,9 @@ pub struct Settings {
     /// The path in the address bar shows the folders' names on the disk (`C:\Users\me\Documents`) instead of the names Windows
     /// translates them to (`C:\Kullanıcılar\me\Belgeler`), as typed or used by programs (issue 442). Off: Explorer's look.
     pub address_real_names: bool,
+    /// Down and Up in the address bar's list of folders also put the highlighted folder's path into the box, as Explorer does, so
+    /// that a `\` typed next goes one level deeper (issue 2196). Off: the arrows only move the highlight; Tab takes the folder.
+    pub address_arrows_fill: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
     /// With `browse_archives`: an archive whose type the user gave to a program of their own in Windows (7-Zip, WinRAR) opens in that
@@ -2554,6 +2557,7 @@ impl Default for Settings {
             sidebar_tree_follow: true,
             address_commands: true,
             address_real_names: false,
+            address_arrows_fill: false,
             browse_archives: true,
             archives_follow_default_app: false,
             mount_disk_images: false,

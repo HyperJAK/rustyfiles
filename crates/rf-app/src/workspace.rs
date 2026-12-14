@@ -4233,6 +4233,19 @@ impl Workspace {
         }
     }
 
+    /// Settings › "arrows fill the address": the highlighted folder's path goes into the box, caret at its end, as Explorer's arrows do
+    /// (issue 2196: "press the down key and it completes ... continue to go deeper with fewer keystrokes"). `set_value` sends no
+    /// change, so the list and its highlight stay until the next key typed asks for the folders under it. Not for the aliases' list,
+    /// whose rows stand for an `@name` typed.
+    fn fill_highlighted_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<crate::settings::Settings>().address_arrows_fill || self.address.read(cx).value().trim_start().starts_with(crate::aliases::PREFIX) {
+            return;
+        }
+        if let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)).cloned() {
+            self.address.update(cx, |s, cx| s.set_value(p.to_string_lossy().into_owned(), window, cx));
+        }
+    }
+
     /// Up/Down move the highlight; Escape closes the list, and with no list open leaves the box: the path shows again and the
     /// keyboard goes back to the page (issue 440: on Home nothing let the box go).
     fn address_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4252,11 +4265,13 @@ impl Workspace {
         match ev.keystroke.key.as_str() {
             "down" => {
                 self.addr_sel = Some(self.addr_sel.map_or(0, |i| (i + 1) % n));
+                self.fill_highlighted_suggestion(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
             "up" => {
                 self.addr_sel = Some(self.addr_sel.map_or(n - 1, |i| (i + n - 1) % n));
+                self.fill_highlighted_suggestion(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }

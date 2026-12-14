@@ -4941,6 +4941,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Yol, Windows'un çevirdiği adlar yerine diskteki adlarla gösterilir (Users, Documents…), programların ve komutların kullandığı gibi")),
         sw("addr-real", p, s.address_real_names, |s, v| s.address_real_names = v),
     ));
+    v.push(card(
+        p,
+        L::ArrowDown,
+        t!("Adres önerisi oklarla kutuya yazılsın"),
+        Some(t!("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi")),
+        sw("addr-arrows-fill", p, s.address_arrows_fill, |s, v| s.address_arrows_fill = v),
+    ));
     part_at(v.len(), Sub::FilesArchives);
     v.push(card(
         p,

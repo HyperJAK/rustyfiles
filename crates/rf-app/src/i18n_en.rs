@@ -3563,5 +3563,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
     ("Çift bölmede etkin bölmenin çerçevesi", "Frame the active pane in dual pane"),
     ("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir", "The active pane gets a frame in the accent colour and a light glow; off, only the thin line along its top shows it"),
+    ("Adres önerisi oklarla kutuya yazılsın", "Arrow keys fill in the address suggestion"),
+    ("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi", "Down and Up put the path of the folder highlighted in the suggestions into the address bar; type \\ next to go one level deeper, as in File Explorer"),
 ];
 
