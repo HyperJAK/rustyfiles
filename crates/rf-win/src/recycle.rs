@@ -192,7 +192,13 @@ pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
     }
     // the bin's verb runs the shell's file engine: with no shell window it would sit in its own progress window for ever
     refuse_without_shell(crate::engine_guard::Op::RestoreFromBin)?;
-    invoke_on(items, s!("undelete"))
+    // (issue 1708: two items going back to the same path in one go were asked about by their `$R...` names; see `restore_rounds`)
+    let originals: Vec<String> = items.iter().map(|i| Path::new(&i.original_location).join(&i.name).to_string_lossy().into_owned()).collect();
+    for round in rf_core::recycle_bin::restore_rounds(&originals) {
+        let these: Vec<RecycleItem> = round.into_iter().map(|i| items[i].clone()).collect();
+        invoke_on(&these, s!("undelete"))?;
+    }
+    Ok(())
 }
 
 /// What [`restore_moved`] did.
