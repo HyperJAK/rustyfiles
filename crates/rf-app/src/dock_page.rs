@@ -271,7 +271,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::Minimize2,
             t!("Küçültülen pencereler görev çubuğuna doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.")),
             Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
         ),
         e(
@@ -546,6 +546,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_all_monitors, |s, v| s.dock_all_monitors = v),
         ),
         e(
+            "dock-other-size",
+            "dock_other_size",
+            General,
+            dock,
+            L::Monitor,
+            t!("Diğer ekranlardaki Dock'un boyutu"),
+            Some(t!("Ana ekran dışındaki ekranlarda Dock bu boyutta olur. Varsayılan olarak ana ekrandaki Dock'un boyutunu izler.")),
+            Control::Pick(|s| s.dock_other_size, |s, v| s.dock_other_size = v, other_size_choices),
+        ),
+        e(
             "dock-magnify",
             "dock_magnify",
             General,
@@ -791,6 +801,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_thin_when_maximized, |s, v| s.dock_thin_when_maximized = v),
         ),
         e(
+            "dock-always-thin",
+            "dock_always_thin",
+            Middle,
+            dock,
+            L::PanelBottom,
+            t!("Orta ada her zaman ince kalsın"),
+            Some(t!("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.")),
+            Control::Switch(|s| s.dock_always_thin, |s, v| s.dock_always_thin = v),
+        ),
+        e(
             "dock-keep-thin-hover",
             "dock_keep_thin_on_hover",
             Middle,
@@ -880,6 +900,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Show the badges apps put on their taskbar buttons"),
             Some(t!("A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.")),
             Control::Switch(|s| s.dock_app_badges, |s, v| s.dock_app_badges = v),
+        ),
+        e(
+            "dock-large-badges",
+            "dock_large_badges",
+            Middle,
+            dock,
+            L::Bell,
+            t!("Simgelerdeki uyarılar büyük olsun"),
+            Some(t!("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.")),
+            Control::Switch(|s| s.dock_large_badges, |s, v| s.dock_large_badges = v),
         ),
         e(
             "dock-ignored-apps",
@@ -1057,7 +1087,7 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
         out.push(section(p, sec.title_at(s.dock_position)));
         let mut rows = rows.into_iter().peekable();
         while let Some(e) = rows.next() {
-            if e.field == "dock_keep_thin_on_hover" && !s.dock_thin_when_maximized {
+            if e.field == "dock_keep_thin_on_hover" && !s.dock_thin_when_maximized && !s.dock_always_thin {
                 continue;
             }
             let slider = if matches!(e.control, Control::Size(..)) {
@@ -1271,6 +1301,13 @@ fn style_choices() -> Vec<(u8, String)> {
 /// The wait before an auto-hidden dock comes up, in tens of milliseconds (`Settings::dock_reveal_delay`).
 fn reveal_delay_choices() -> Vec<(u8, String)> {
     vec![(0, t!("Hemen").into()), (15, "150 ms".into()), (30, "300 ms".into()), (50, "500 ms".into())]
+}
+
+/// The other monitors' dock size (issue 2234): the main dock's, or a size of its own in steps of ten percent.
+fn other_size_choices() -> Vec<(u8, String)> {
+    let turkish = crate::i18n::is_tr();
+    let sizes = (5..=15u8).map(|tenth| (tenth * 10, DockSizePref::from_permille(u16::from(tenth) * 100).percent_text(turkish)));
+    std::iter::once((0, t!("Ana Dock ile aynı").into())).chain(sizes).collect()
 }
 
 fn radius_choices() -> Vec<(u8, String)> {
@@ -1572,9 +1609,9 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "ctrl_shift_esc_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_over_fullscreen", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "ctrl_shift_esc_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_other_size", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_over_fullscreen", "dock_start_grow"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_command", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
-        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_peek", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
+        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_peek", "dock_app_menu", "dock_thin_when_maximized", "dock_always_thin", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_large_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_volume_mixer", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds", "dock_language_hint"]);
     }
 

@@ -3561,5 +3561,17 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
     // A Save dialog in a folder the user may not write in (issue 1422)
     ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
+    // Minimized windows fly to their icon on the dock (issue 2318)
+    ("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.", "When on, Windows keeps its minimize and restore motion: a window flies toward its icon on the dock. When off, the motion is skipped."),
+    // The middle island thin all the time (issue 2728)
+    ("Orta ada her zaman ince kalsın", "Keep the middle island thin"),
+    ("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.", "When on, the middle island is as thin as the side islands even with no maximized window; it grows back when the pointer comes near."),
+    // The touch keyboard's button in the control centre (issue 2418)
+    ("Dokunmatik klavye", "Touch keyboard"),
+    ("Simgelerdeki uyarılar büyük olsun", "Large badges on the icons"),
+    ("Diğer ekranlardaki Dock'un boyutu", "Dock size on the other monitors"),
+    ("Ana ekran dışındaki ekranlarda Dock bu boyutta olur. Varsayılan olarak ana ekrandaki Dock'un boyutunu izler.", "The Dock on every monitor but the main one is this size. By default it follows the main Dock's size."),
+    ("Ana Dock ile aynı", "Same as the main Dock"),
+    ("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.", "When on, an app that asks for attention shows a large red badge over its icon's corner instead of the small dot, and the badge the app puts on its icon moves to the top-right corner."),
 ];
 

@@ -549,6 +549,16 @@ pub fn exclusive_d3d() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// Whether Windows itself counts the window in front as a full-screen program on `monitor` (`SHQueryUserNotificationState` busy,
+/// exclusive Direct3D or presentation mode, and the window in front covering the monitor). A second opinion for the moment the
+/// pointer brings a hidden dock up at the screen's edge: a game our own reading misses (its window styles look like an ordinary
+/// window's) must not get the dock over it (issue 2370). Windows' answer is for the whole session, hence the window's own rectangle.
+pub fn shell_says_fullscreen(monitor: Rect) -> bool {
+    use windows::Win32::UI::Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+    let busy = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE);
+    busy && foreground().is_some_and(|f| !f.shell && !f.own && !f.ignored && !f.capture && f.rect.covers(&monitor))
+}
+
 /// Whether a full-screen application is in front on the primary monitor right now. Cheap (a few window calls): fine to call every
 /// half second or on every foreground change.
 pub fn on_primary() -> bool {

@@ -2054,6 +2054,9 @@ pub struct Settings {
     /// The badges programs put on their taskbar buttons (a chat's unread count) are shown on their icons in the dock (off; issue 705).
     /// They come through the tray host (`rf_win::dock::badges`), so only while it runs.
     pub dock_app_badges: bool,
+    /// An app's call for attention is a large red badge at its icon's top-right corner, overlapping it as macOS' dock badge does, and the
+    /// badge an app puts on its taskbar button moves there too (off: the small dot and the taskbar's bottom-right place; issue 2517).
+    pub dock_large_badges: bool,
     /// The dock's springs swing a little past their target and back (off): the icons' growth as the pointer comes in, an icon's
     /// slide into its new place.
     pub dock_lively: bool,
@@ -2111,6 +2114,9 @@ pub struct Settings {
     pub dock_thin_when_maximized: bool,
     /// Keep a thin middle island thin under the pointer while a maximised window stands on its band (off; magnification still works).
     pub dock_keep_thin_on_hover: bool,
+    /// The middle island is thin all the time, with or without a maximised window, and grows back when the pointer comes near (off;
+    /// issue 2728: a user wanted the thin island always).
+    pub dock_always_thin: bool,
     /// Opt-in: contract the middle island horizontally while thin.
     pub dock_compact_when_thin: bool,
     /// In the One bar style at the bottom the middle island is a row of task buttons, a running app's with its window's title, that
@@ -2127,6 +2133,9 @@ pub struct Settings {
     /// A dock on every monitor, not only the primary one (on by default; the dock itself is opt-in). The other
     /// monitors' docks hold the Start logo and search, the apps, and the clock and bell. Off, or with one monitor: the single dock of before.
     pub dock_all_monitors: bool,
+    /// The docks on the other monitors are this size, in percent of the dock's normal size (0, the default: the main dock's size; issue
+    /// 2234: a smaller second screen's dock looked too big).
+    pub dock_other_size: u8,
     /// With a dock on every monitor: whether every dock shows every running app, or an app only where its window is.
     pub dock_apps_where: DockAppsWhere,
 
@@ -2648,6 +2657,7 @@ impl Default for Settings {
             dock_switcher_glass: true,
             dock_switcher_over_fullscreen: false,
             dock_app_badges: false,
+            dock_large_badges: false,
             dock_lively: false,
             dock_lock_icons: false,
             dock_corner_radius: 24,
@@ -2670,6 +2680,7 @@ impl Default for Settings {
             dock_gap_menu: false,
             dock_thin_when_maximized: true,
             dock_keep_thin_on_hover: false,
+            dock_always_thin: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,
@@ -2677,6 +2688,7 @@ impl Default for Settings {
             dock_start_grow: true,
             dock_size: Default::default(),
             dock_all_monitors: true,
+            dock_other_size: 0,
             dock_apps_where: DockAppsWhere::All,
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,

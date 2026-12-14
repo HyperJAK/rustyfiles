@@ -188,6 +188,8 @@ pub struct MiddleIsland {
     right: reorder::RightGuard,
     /// Every slot as it was drawn last (x, width; the window's units): what a drag measures the pointer against.
     last_slots: Vec<(f32, f32)>,
+    /// The item a left press in the strip under the glass was over (issue 2163), clicked when the button comes up over it too.
+    strip_press: Option<usize>,
     /// The look at Escape and the buttons while an icon is in the hand.
     drag_watch: Option<gpui_kit::Task<()>>,
     /// The apps (keys) that have a window asking for attention: their icon carries a dot (`rf_win::dock::attention`).
@@ -279,6 +281,7 @@ impl MiddleIsland {
             swallow_click: false,
             right: reorder::RightGuard::default(),
             last_slots: Vec::new(),
+            strip_press: None,
             drag_watch: None,
             wanting: Vec::new(),
             badges: Vec::new(),
@@ -638,6 +641,11 @@ impl MiddleIsland {
         let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
         let k = host::size_on(self.mon, cx);
         let point = (f32::from(at.x) / k, f32::from(at.y) / k);
+        // (issue 2163: the strip between the glass and the screen's edge is the item's above it, as on Windows' taskbar)
+        self.strip_press = strip_item(self.last_glass, &self.last_slots, &self.items, point);
+        if self.strip_press.is_some() {
+            self.swallow_click = false;
+        }
         if shows_desktop(clicks, self.last_glass, &self.last_icons, point) {
             // While HyperIsland has something (shown, or closed by the user), the double click on the island's empty glass is
             // HyperIsland's: it goes round what is there, closed included (user, 2026-12-13). With nothing there it shows the desktop,
@@ -661,7 +669,14 @@ impl MiddleIsland {
         if let Some(d) = self.drag.as_mut() {
             d.moved(f32::from(at.x) / k, f32::from(at.y) / k, self.last_glass, &self.last_slots, now);
         }
+        let strip = self.strip_press.take();
         self.released(cx);
+        if let Some(ix) = strip
+            && self.drag.is_none()
+            && strip_item(self.last_glass, &self.last_slots, &self.items, (f32::from(at.x) / k, f32::from(at.y) / k)) == Some(ix)
+        {
+            self.click(ix, cx);
+        }
     }
 
     fn released(&mut self, cx: &mut Context<Self>) {
@@ -791,13 +806,24 @@ impl MiddleIsland {
             &self.rest_items
         };
         let mut targets = Vec::new();
+        let mut last_app = None;
         for (item, &(x, w)) in self.items.iter().zip(spans) {
             let DockItem::App(a) = item else { continue };
             let (left, right) = min_target_span(glass.left, x, w, unit);
             let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
+            last_app = Some([r.left, r.top, r.right, r.bottom]);
             targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
         }
         rf_win::shellhost::shellhook::set_min_targets(self.mon.0, targets);
+        // (issue 2759: a window this island does not list yet - one opened while auto-hide kept the island out of sight, where it
+        // draws no frames - flies to the last app icon, or the middle of the glass, instead of fading out)
+        let fallback = last_app.or_else(|| {
+            let mid = (glass.left + glass.right) / 2;
+            let half = (glass.bottom - glass.top) / 2;
+            let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(mid - half, glass.top, mid + half, glass.bottom), edge);
+            Some([r.left, r.top, r.right, r.bottom])
+        });
+        rf_win::shellhost::shellhook::set_min_fallback(self.mon.0, fallback);
     }
 
     /// The centre of item `ix` at rest, device px in screen coordinates: the rest glass's left edge plus the rest layout's distance from it.
@@ -1305,6 +1331,28 @@ fn screen_center_x(glass_left: i32, x: f32, w: f32, unit: f32) -> f32 {
 }
 
 /// The left and right edge on the screen (device px) of an item that stands `x` from the glass's left edge and is `w` wide at rest.
+/// The dot on an app that asks for attention, on an icon `side` units wide: its diameter and how far it stands out past the icon's
+/// top-right corner. The small dot is `share` of the side, cut to `small`, `small_out` past the corner; the large one (issue 2517) is macOS' dock badge, about 40 %
+/// of the icon, standing a quarter of itself out of the corner. Pure.
+fn attention_badge(side: f32, large: bool, small: (f32, f32), share: f32, small_out: f32) -> (f32, f32) {
+    if large {
+        let r = (side * 0.4).clamp(12.0, 26.0);
+        (r, r * 0.25)
+    } else {
+        ((side * share).clamp(small.0, small.1), small_out)
+    }
+}
+
+/// The app or place whose slot lies above `point` when the point is in the strip under the glass (`glass`, `slots` and `point` in the
+/// window's units along the dock's edge). `None` on the glass itself, between items, or over the separator. Pure.
+fn strip_item(glass: [f32; 4], slots: &[(f32, f32)], items: &[DockItem], point: (f32, f32)) -> Option<usize> {
+    if glass[3] <= 0.0 || point.1 < glass[1] + glass[3] {
+        return None;
+    }
+    let ix = slots.iter().position(|&(x, w)| point.0 >= x && point.0 < x + w)?;
+    matches!(items.get(ix), Some(DockItem::App(_) | DockItem::Place(_))).then_some(ix)
+}
+
 fn min_target_span(glass_left: i32, x: f32, w: f32, unit: f32) -> (i32, i32) {
     ((glass_left as f32 + x * unit).round() as i32, (glass_left as f32 + (x + w) * unit).round() as i32)
 }
@@ -1336,9 +1384,15 @@ fn item_icons(item: &DockItem) -> Option<Vec<IconSource>> {
 /// then leave for a window's icon: every mini program, and every page of the same engine, shared one cached picture.) A place's key
 /// is that of its first source.
 fn icon_sources(items: &[DockItem]) -> Vec<Option<(String, Vec<IconSource>)>> {
+    // (issues 2663 and 2678: a browser's pin and a site pinned as a shortcut that starts the same browser, neither with an
+    // AppUserModelID of its own, both had the browser's program as their key; the icons are kept by key, so the two drew one
+    // picture, the site's on the browser or the browser's on the site. An app whose key another app has too is kept under its
+    // own icon as well.)
+    let shared = |key: &str| items.iter().filter(|i| matches!(i, DockItem::App(o) if o.key == key)).count() > 1;
     items
         .iter()
         .map(|i| match i {
+            DockItem::App(a) if shared(&a.key) => Some((format!("app:{}|{}", a.key, plan::icon_key(&a.icon)), a.icon_chain())),
             DockItem::App(a) => Some((format!("app:{}", a.key), a.icon_chain())),
             _ => item_icons(i).and_then(|srcs| srcs.first().map(|first| (plan::icon_key(first), srcs.clone()))),
         })
@@ -1518,6 +1572,8 @@ impl Render for MiddleIsland {
         };
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = !titles && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
+        // (issue 2517: macOS' badge, large at the icon's top-right corner, in place of the small dot)
+        let large_badges = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_large_badges);
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
         let pic = if titles {
             // (the thin glass, as `thin::picture` lays it at the thin end, with the buttons where the layout put them)
@@ -1627,6 +1683,16 @@ impl Render for MiddleIsland {
             glass_px[3] / env.scale
         };
         let physical_glass = physical(glass_px);
+        // (issue 2163: the window reaches down to the screen's edge under the glass; that strip takes the pointer too, so a pointer
+        // pushed against the edge is still on the dock and a click there is the item's above it)
+        let below = vh * scale - (glass_px[1] + glass_px[3]);
+        let boxes = if below >= 1.0 {
+            let mut b = boxes;
+            b.push(physical([glass_px[0], glass_px[1] + glass_px[3], glass_px[2], below]));
+            b
+        } else {
+            boxes
+        };
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let snow = (!empty && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), rf_win::dock::layout::px(radius(), scale) as f32 / env.scale, pal.mix < 0.5));
@@ -1711,10 +1777,13 @@ impl Render for MiddleIsland {
                         .w(u(icon_side))
                         .h(u(icon_side))
                         .child(picture)
-                        .when_some(badge, |d, (img, side)| d.child(gpui_kit::img(img).absolute().bottom(u(-1.0)).right(u(-1.0)).size(u(side))))
+                        .when_some(badge, |d, (img, side)| {
+                            let at = gpui_kit::img(img).absolute().right(u(-1.0)).size(u(side));
+                            d.child(if large_badges { at.top(u(-side * 0.25)) } else { at.bottom(u(-1.0)) })
+                        })
                         .when(wants, |d| {
-                            let r = (icon_side * 0.34).clamp(6.0, 9.0);
-                            d.child(div().absolute().top(u(-1.0)).right(u(-1.0)).size(u(r)).rounded_full().bg(look::attention_dot().hsla()).border(u(1.0)).border_color(gpui::hsla(0., 0., 1., 0.9)))
+                            let (r, out) = attention_badge(icon_side, large_badges, (6.0, 9.0), 0.34, 1.0);
+                            d.child(div().absolute().top(u(-out)).right(u(-out)).size(u(r)).rounded_full().bg(look::attention_dot().hsla()).border(u(1.0)).border_color(gpui::hsla(0., 0., 1., 0.9)))
                         });
                     let hover_bg = pal.hover_fill().hsla();
                     div()
@@ -1896,14 +1965,17 @@ impl Render for MiddleIsland {
                                     .child(div().mt(u(w * 0.03)).w(u(bar)).h(u(w * 0.05)).rounded_full().bg(track).child(div().h_full().w(u(bar * fill)).rounded_full().bg(ink))),
                             )
                         })
-                        .when_some(badge, |d, (img, side)| d.child(gpui_kit::img(img).absolute().bottom(u(0.0)).right(u(0.0)).size(u(side))))
+                        .when_some(badge, |d, (img, side)| {
+                            let at = gpui_kit::img(img).absolute().right(u(0.0)).size(u(side));
+                            d.child(if large_badges { at.top(u(-side * 0.25)) } else { at.bottom(u(0.0)) })
+                        })
                         .when(wants, |d| {
-                            let r = (w * 0.26).clamp(7.0, 14.0);
+                            let (r, out) = attention_badge(w, large_badges, (7.0, 14.0), 0.26, 0.0);
                             d.child(
                                 div()
                                     .absolute()
-                                    .top(u(0.0))
-                                    .right(u(0.0))
+                                    .top(u(-out))
+                                    .right(u(-out))
                                     .size(u(r))
                                     .rounded_full()
                                     .bg(look::attention_dot().hsla())
@@ -2129,6 +2201,50 @@ mod tests {
     use super::format_task_title;
     use super::nth_app;
     use super::take_idle_pins;
+
+    #[test]
+    fn the_large_attention_badge_is_macos_sized_and_stands_out_of_the_corner() {
+        // (issue 2517) off: the dots as they were
+        assert_eq!(super::attention_badge(44.0, false, (6.0, 9.0), 0.34, 1.0), (9.0, 1.0));
+        assert_eq!(super::attention_badge(44.0, false, (7.0, 14.0), 0.26, 0.0), (44.0 * 0.26, 0.0));
+        // on: 40 % of the icon, a quarter of it past the corner, never smaller than a readable dot
+        let (r, out) = super::attention_badge(44.0, true, (6.0, 9.0), 0.34, 1.0);
+        assert!((r - 17.6).abs() < 0.01 && (out - 4.4).abs() < 0.01);
+        assert_eq!(super::attention_badge(20.0, true, (6.0, 9.0), 0.34, 1.0).0, 12.0);
+    }
+
+    #[test]
+    fn the_strip_under_the_glass_belongs_to_the_item_above_it() {
+        use rf_win::dock::{DockItem, Place};
+        let items = [DockItem::Place(Place::Downloads), DockItem::Separator, DockItem::Place(Place::RecycleBin)];
+        let slots = [(10.0, 44.0), (60.0, 1.0), (70.0, 44.0)];
+        let glass = [0.0, 30.0, 120.0, 72.0];
+        // (issue 2163) under the glass, over an item: that item
+        assert_eq!(super::strip_item(glass, &slots, &items, (20.0, 103.0)), Some(0));
+        assert_eq!(super::strip_item(glass, &slots, &items, (80.0, 102.0)), Some(2));
+        // on the glass: the item's own cell takes it, not the strip
+        assert_eq!(super::strip_item(glass, &slots, &items, (20.0, 90.0)), None);
+        // the separator and the room between items: nothing
+        assert_eq!(super::strip_item(glass, &slots, &items, (60.5, 103.0)), None);
+        assert_eq!(super::strip_item(glass, &slots, &items, (57.0, 103.0)), None);
+    }
+
+    #[test]
+    fn two_pins_of_one_program_keep_their_own_pictures() {
+        use rf_win::dock::{DockApp, DockItem, IconSource};
+        use std::path::PathBuf;
+        let firefox = r"c:\program files\mozilla firefox\firefox.exe";
+        let app = |name: &str, icon: IconSource| DockItem::App(DockApp { key: firefox.into(), name: name.into(), pinned: true, launch: None, icon, active: false, windows: Vec::new() });
+        let browser = app("Firefox", IconSource::File(PathBuf::from(firefox)));
+        let site = app("Twitch", IconSource::Resource { file: PathBuf::from(r"C:\icons\twitch.ico"), index: 0 });
+        // (issues 2663, 2678) the same key, two pictures
+        let keys: Vec<String> = super::icon_sources(&[browser.clone(), site]).into_iter().flatten().map(|(k, _)| k).collect();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(keys[0], keys[1]);
+        // an app of its own keeps the plain key
+        let keys: Vec<String> = super::icon_sources(&[browser]).into_iter().flatten().map(|(k, _)| k).collect();
+        assert_eq!(keys, vec![format!("app:{firefox}")]);
+    }
 
     #[test]
     fn task_button_title_shows_window_title_and_app_name() {

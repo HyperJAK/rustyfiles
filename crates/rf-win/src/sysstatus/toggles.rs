@@ -211,3 +211,57 @@ mod tests {
         println!("dark {} power mode {:?}", is_dark(), power_mode());
     }
 }
+
+// ------------------------------------------------------------------ the touch keyboard
+
+/// `ITipInvocation`, the interface Windows' own taskbar button for the touch keyboard calls (`UIHostNoLaunch` answers it while the
+/// text input host runs). Microsoft did not publish it; its one method is in its only slot after `IUnknown`'s three.
+#[windows::core::interface("37c994e7-432b-4834-a2f7-dce1f13b834b")]
+unsafe trait ITipInvocation: windows::core::IUnknown {
+    fn toggle(&self, hwnd: windows::Win32::Foundation::HWND) -> windows::core::HRESULT;
+}
+
+/// The class that answers for [`ITipInvocation`] (`UIHostNoLaunch`).
+const TIP_INVOCATION: GUID = GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
+
+/// Where Windows keeps the touch keyboard's program, under the common program files.
+const TABTIP: &str = r"microsoft shared\ink\TabTip.exe";
+
+/// The user pressed the keyboard button (issue 2418: a touch laptop wanted the touch keyboard from the dock, as Windows' taskbar
+/// has it): shows the touch keyboard, or hides it when it is up. The text input host answers [`ITipInvocation`] only while it runs,
+/// so when nobody answers, its program is started first, which shows the keyboard by itself. On a thread of its own: a COM call and
+/// perhaps a program start, not for the interface thread.
+pub fn toggle_touch_keyboard() {
+    let spawned = std::thread::Builder::new().name("rf-touch-keyboard".into()).spawn(|| {
+        use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+        use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+        unsafe {
+            let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let tip: windows::core::Result<ITipInvocation> = CoCreateInstance(&TIP_INVOCATION, None, CLSCTX_LOCAL_SERVER);
+            let toggled = match tip {
+                Ok(tip) => tip.toggle(GetDesktopWindow()).is_ok(),
+                Err(_) => false,
+            };
+            if inited {
+                CoUninitialize();
+            }
+            if toggled {
+                return;
+            }
+        }
+        let dir = std::env::var_os("CommonProgramW6432").or_else(|| std::env::var_os("CommonProgramFiles"));
+        let Some(dir) = dir else { return };
+        if let Err(e) = std::process::Command::new(std::path::Path::new(&dir).join(TABTIP)).spawn() {
+            log::warn!("touch keyboard: neither the text input host nor TabTip.exe answered: {e}");
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("touch keyboard: the thread did not start: {e}");
+    }
+}
+
+/// Whether this PC has a touch screen (`SM_MAXIMUMTOUCHES`): the keyboard button is offered only there.
+pub fn has_touch_screen() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_MAXIMUMTOUCHES};
+    unsafe { GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0 }
+}

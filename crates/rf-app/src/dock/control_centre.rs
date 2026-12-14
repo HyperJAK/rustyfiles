@@ -467,7 +467,7 @@ impl CcView {
     }
 
     fn quick_state(&self) -> QuickState {
-        QuickState { dark: self.dark, awake: toggles::is_awake(), power: self.power }
+        QuickState { dark: self.dark, awake: toggles::is_awake(), power: self.power, touch: toggles::has_touch_screen() }
     }
 
     /// The quick buttons the row shows now (`cc_model::quick_buttons`).
@@ -1084,6 +1084,13 @@ impl CcView {
                         log::warn!("control centre: Windows' project panel did not start: {e}");
                     }
                 });
+                cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
+                return;
+            }
+            // (issue 2418: the touch keyboard comes up over whatever has the keyboard focus; the panel gets out of its way)
+            Quick::Keyboard => {
+                self.closing = true;
+                toggles::toggle_touch_keyboard();
                 cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
                 return;
             }
