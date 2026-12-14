@@ -171,7 +171,7 @@ impl RightIsland {
         island
     }
 
-    /// Watches the read-only request property from third-party overlay consumers.
+    /// Watches the width request and heartbeat from third-party overlay consumers.
     ///
     /// The dock reserves space only while a consumer requests it, so no room
     /// is permanently lost when Argus or another overlay is not running.
