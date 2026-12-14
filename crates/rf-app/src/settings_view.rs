@@ -2076,6 +2076,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Yeni sekmede açılan klasöre her zaman geç"), Some(t!("Bu ayar listeden veya kenar çubuğundan yeni sekmede açılan klasörler içindir. Ctrl+T veya artı düğmesi veya sekme menüsüyle açılan sekme her zaman öne gelir.")), sw("focus-tab", p, s.focus_new_tab, |s, v| s.focus_new_tab = v)));
+    // (issue 1825)
+    v.push(card(
+        p,
+        L::SquarePlus,
+        t!("Zaten açık olan klasörün sekmesine geç"),
+        Some(t!("Yeni sekmede açılan bir klasör başka bir sekmede açıksa yeni sekme açılmaz, o sekmeye geçilir")),
+        sw("reuse-open-tab", p, s.reuse_open_tab, |s, v| s.reuse_open_tab = v),
+    ));
     part_at(v.len(), Sub::ContextMenu);
     v.push(card(
         p,

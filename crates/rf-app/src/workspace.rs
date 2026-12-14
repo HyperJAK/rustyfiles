@@ -1742,6 +1742,12 @@ mod search_history_tests {
 }
 
 /// The pages a window keeps in one tab: asked for again, the tab that shows them comes to the front (issues 281, 300, 1412).
+/// The same folder, as Windows compares paths: letters in either case, with or without a closing backslash (issue 1825).
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    norm(a) == norm(b)
+}
+
 fn one_tab_per_window(loc: &Location) -> bool {
     matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads)
 }
@@ -1777,6 +1783,18 @@ mod duplicate_tab_tests {
         assert_eq!(duplicate_tabs(&["a", "b", "a", "c", "a"], 2), vec![0, 4], "the tab in front stays");
         assert!(duplicate_tabs(&["a", "b", "c"], 0).is_empty());
         assert_eq!(duplicate_tabs(&[("a", None), ("a", Some("b")), ("a", None)], 1), vec![2], "a dual tab differs from a single one");
+    }
+}
+
+#[cfg(test)]
+mod same_folder_tests {
+    use std::path::Path;
+
+    #[test]
+    fn case_and_a_closing_backslash_make_no_other_folder() {
+        assert!(super::same_folder(Path::new(r"D:\Projects\client-a"), Path::new(r"d:\projects\Client-A\")));
+        assert!(super::same_folder(Path::new(r"C:\"), Path::new("C:/")));
+        assert!(!super::same_folder(Path::new(r"D:\Projects\client-a"), Path::new(r"D:\Projects\client-ab")));
     }
 }
 
@@ -2503,12 +2521,19 @@ impl Workspace {
                 }
             }
             FolderEvent::OpenInNewTab(loc) => {
-                let keep = this.active;
-                this.open_tab(loc.clone(), window, cx);
-                // a view asked for by name (disk usage) is what the user wants to see now
-                let wanted = matches!(loc, Location::DiskUsage(_));
-                if !wanted && !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    this.activate(keep, window, cx);
+                if let Some(ix) = this.tab_for_folder(loc, cx) {
+                    // (issue 1825: the tab that has it comes forward when a new one would have)
+                    if cx.global::<crate::settings::Settings>().focus_new_tab {
+                        this.activate(ix, window, cx);
+                    }
+                } else {
+                    let keep = this.active;
+                    this.open_tab(loc.clone(), window, cx);
+                    // a view asked for by name (disk usage) is what the user wants to see now
+                    let wanted = matches!(loc, Location::DiskUsage(_));
+                    if !wanted && !cx.global::<crate::settings::Settings>().focus_new_tab {
+                        this.activate(keep, window, cx);
+                    }
                 }
             }
             FolderEvent::OpenInNewTabSelecting(loc, name) => {
@@ -2520,12 +2545,18 @@ impl Workspace {
             }
             FolderEvent::OpenInBackgroundTab(loc) => {
                 // The user asked for the background by name: the tab in front stays, whatever the setting says.
-                let keep = this.active;
-                this.open_tab(loc.clone(), window, cx);
-                this.activate(keep, window, cx);
+                // (a tab that has the folder already is enough, issue 1825)
+                if this.tab_for_folder(loc, cx).is_none() {
+                    let keep = this.active;
+                    this.open_tab(loc.clone(), window, cx);
+                    this.activate(keep, window, cx);
+                }
             }
             // (and for the front: the new tab is the one shown)
-            FolderEvent::OpenInFrontTab(loc) => this.open_tab(loc.clone(), window, cx),
+            FolderEvent::OpenInFrontTab(loc) => match this.tab_for_folder(loc, cx) {
+                Some(ix) => this.activate(ix, window, cx),
+                None => this.open_tab(loc.clone(), window, cx),
+            },
             FolderEvent::OpenInNewWindow(loc) => {
                 let loc = loc.clone();
                 let mut b = window.bounds();
@@ -2591,6 +2622,14 @@ impl Workspace {
 
     /// `open_tab`, then selects `select` (a name in that folder) once it is listed.
     pub fn open_tab_selecting(&mut self, loc: Location, select: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        // the folder is open in a tab already and Settings asks for that tab (issue 1825)
+        if let Some(ix) = self.tab_for_folder(&loc, cx) {
+            self.activate(ix, window, cx);
+            if let Some(name) = select {
+                self.active_tab().update(cx, |v, cx| v.select_now(name, cx));
+            }
+            return;
+        }
         // a file to be shown selected, asked for by another program: one pane, if so set (discussion 1244: "the same folder open on
         // both sides makes it harder to spot the selection")
         self.single_pane_once = select.is_some() && cx.global::<crate::settings::Settings>().reveal_single_pane;
@@ -2615,6 +2654,20 @@ impl Workspace {
         })
     }
 
+    /// Settings › "Switch to the tab that already shows a folder" (issue 1825: "the tab bar fills up with duplicates of one
+    /// folder"): the tab that shows the folder `loc` in one of its panes, the active one first, when the switch is on. Only for a
+    /// folder opened in a new tab; Duplicate tab and Ctrl+T still make a second tab.
+    fn tab_for_folder(&self, loc: &Location, cx: &App) -> Option<usize> {
+        let Location::Path(want) = loc else { return None };
+        if !cx.global::<crate::settings::Settings>().reuse_open_tab {
+            return None;
+        }
+        let shows = |t: &Tab| {
+            std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| v.read(cx).location().path().is_some_and(|p| same_folder(p, want)))
+        };
+        if self.tabs.get(self.active).is_some_and(shows) { Some(self.active) } else { self.tabs.iter().position(shows) }
+    }
+
     /// A tab that shows `loc` in one of its panes: the active one when it does, else the first.
     fn tab_showing(&self, loc: &Location, cx: &App) -> Option<usize> {
         let shows = |t: &Tab| std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| v.read(cx).location() == loc);
@@ -2625,6 +2678,13 @@ impl Workspace {
     /// middle click or Ctrl+click: in front or behind as Settings › General › "Always switch to a folder opened in a new tab" says, the
     /// same as from the list; `shift` turns it round for this one click, as in browsers.
     pub(crate) fn open_tab_as_set(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.tab_for_folder(&loc, cx) {
+            // (already open: brought to the front when a new tab would have been; behind, it is simply there)
+            if cx.global::<crate::settings::Settings>().focus_new_tab != shift {
+                self.activate(ix, window, cx);
+            }
+            return;
+        }
         let keep = self.active;
         self.open_tab(loc, window, cx);
         if cx.global::<crate::settings::Settings>().focus_new_tab == shift {

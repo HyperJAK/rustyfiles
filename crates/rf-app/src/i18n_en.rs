@@ -3459,5 +3459,7 @@ pub const EN: &[(&str, &str)] = &[
     // round 2, views (issues 1862 ...)
     ("Sütun görünümü açılan klasörden başlar", "Column view starts at the opened folder"),
     ("Üst klasörlerin sütunları solda gösterilmez", "The parent folders' columns are not shown on the left"),
+    ("Zaten açık olan klasörün sekmesine geç", "Switch to the tab of a folder that is already open"),
+    ("Yeni sekmede açılan bir klasör başka bir sekmede açıksa yeni sekme açılmaz, o sekmeye geçilir", "A folder opened in a new tab goes to the tab that already shows it instead of opening another"),
 ];
 
