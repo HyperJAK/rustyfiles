@@ -69,6 +69,10 @@ fn icon(l: L) -> MenuIcon {
 /// The lazy keys of the submenus the shell's worker leaves for later (`ShellItem::deferred` is the index).
 const DEFERRED_KEYS: [&str; rf_win::ctxmenu::MAX_DEFERRED] = ["shell-later-0", "shell-later-1", "shell-later-2", "shell-later-3"];
 
+/// How long the shell's part of a menu may take before its rows say it could not be loaded (issue 2756), and again for the submenus
+/// it leaves for later.
+const MENU_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// How long the pointer rests on an item before its menu is prepared (Settings › "Prepare the menu ahead").
 const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
 /// How long a prepared menu is used for a right click; older, it is built again.
@@ -175,6 +179,10 @@ impl FolderView {
         let inline_more = !cx.global::<crate::settings::Settings>().menu.shell_submenu;
         let menu_view = if !inline_more && demoted.is_empty() && more_was_empty(&more_key) {
             fluent_menu::show_context_holding(menu, window.mouse_position(), "more", window, cx)
+        } else if inline_more {
+            // the shell's commands are rows of this menu: it opens once they are in, at its full height (issue 1998: it opened short
+            // and grew as they came, with a flicker)
+            fluent_menu::show_context_waiting(menu, window.mouse_position(), "more", window, cx)
         } else {
             fluent_menu::show_context(menu, window.mouse_position(), window, cx)
         };
@@ -198,12 +206,53 @@ impl FolderView {
         // Our own "Set as desktop background" stands for one picture: Windows' row of the same name goes then (issue 2007: both were
         // listed). With several pictures it stays, since Windows makes a slideshow of them and ours does not.
         let own_wallpaper = !background && items.len() == 1 && rf_win::fileactions::is_image(&items[0]);
+        let own_fallback = own.clone();
         let job = match self.prepared_menu.take() {
             Some(p) if !background && p.key == items && p.at.elapsed() < PREPARED_FOR => p.job,
             _ => start_menu_job(target, own, send_to, pkg_items, background),
         };
         let MenuJob { first: rx, later: rx_later } = job;
         let menu_weak = menu_view.downgrade();
+        // How far the worker got: 0 nothing yet, 1 the first part came and "Open with" is left for later, 2 the first part came, 3 all.
+        // A shell handler that never answers held "Open with", "Send to" and "Show more options" at "Loading..." for as long as the
+        // menu stayed open (issue 2756); past MENU_PATIENCE they say they could not be loaded, and still fill if the answer comes.
+        let got = Rc::new(std::cell::Cell::new(0u8));
+        {
+            let (got, me, menu_weak) = (got.clone(), me.clone(), menu_weak.clone());
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(MENU_PATIENCE).await;
+                let _ = cx.update(|cx| {
+                    let Some(m) = menu_weak.upgrade() else { return };
+                    if got.get() == 0 {
+                        log::warn!("shell menu: no answer in {} s", MENU_PATIENCE.as_secs());
+                        let own: Vec<OwnProgram> = own_fallback.into_iter().map(|p| (p, None)).collect();
+                        let open_with = with_own_programs(&me, own, Pending::Failed);
+                        m.update(cx, |m, cx| {
+                            m.set_pending("more", Pending::Failed, cx);
+                            m.set_pending("openwith", open_with, cx);
+                            m.set_pending("new", Pending::Failed, cx);
+                            m.set_pending("sendto", Pending::Failed, cx);
+                        });
+                    }
+                });
+                cx.background_executor().timer(MENU_PATIENCE).await;
+                let _ = cx.update(|cx| {
+                    let Some(m) = menu_weak.upgrade() else { return };
+                    if matches!(got.get(), 1 | 2) {
+                        log::warn!("shell menu: the submenus left for later did not come in {} s", 2 * MENU_PATIENCE.as_secs());
+                        m.update(cx, |m, cx| {
+                            if got.get() == 1 {
+                                m.set_pending("openwith", Pending::Failed, cx);
+                            }
+                            for key in DEFERRED_KEYS {
+                                m.set_pending(key, Pending::Failed, cx);
+                            }
+                        });
+                    }
+                });
+            })
+            .detach();
+        }
         cx.spawn(async move |_, cx| {
             let (result, own, targets, packaged) = rx.await.unwrap_or_else(|_| (Err("cancelled".into()), Vec::new(), Vec::new(), Vec::new()));
             let session = result.as_ref().ok().map(|(s, _)| *s);
@@ -248,10 +297,12 @@ impl FolderView {
                         }
                     });
                 }
+                got.set(if open_with_later.is_some() { 1 } else { 2 });
                 (open_with_later, own_later)
             });
             // the submenus left for later, filled by the worker right after the rest
             let filled = rx_later.await.unwrap_or_else(|_| Err("cancelled".into()));
+            got.set(3);
             let Some(session) = session else { return };
             let _ = cx.update(|cx| {
                 let Some(m) = menu_weak.upgrade() else { return };
@@ -411,7 +462,9 @@ impl FolderView {
         // (the row of Open, which a variant of it can sit beside: in a new tab for a folder, as administrator for a program)
         let mut open_row = None;
         if mp.open {
-            let item = Item::action(t!("Aç"), open_icon, act(me, |v, _, cx| v.open_selected(cx))).hint(crate::keymap_editor::menu_keys("Enter", cx));
+            let item = Item::action(t!("Aç"), open_icon, act(me, |v, _, cx| v.open_selected_from_menu(cx)));
+            // (in an Open/Save window Enter picks the file while this opens it in its program: issue 1267)
+            let item = if self.is_picking() { item } else { item.hint(crate::keymap_editor::menu_keys("Enter", cx)) };
             if mp.in_more("open") {
                 demoted.push(item);
             } else {
@@ -462,6 +515,14 @@ impl FolderView {
                 v.push(Item::action(t!("Diğer panelde aç"), icon(L::Columns2), act(me, move |_, _, cx| {
                     cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
                 })));
+            }
+            // a share on a server's page (\\nas\media) maps to a drive letter from here, as in File Explorer (issue 1666: the
+            // address had to be typed again in Windows' dialog every time)
+            if let Some(share) = rf_win::network::share_root(&items[0]).filter(|_| single_dir) {
+                v.push(Item::action(t!("Ağ sürücüsüne bağlan…"), icon(L::Network), move |w, _| {
+                    let (owner, share) = (crate::look::window::hwnd_of(w), share.clone());
+                    std::thread::spawn(move || rf_win::network::map_share_dialog(owner, &share));
+                }));
             }
         }
         if has_files {
@@ -844,6 +905,11 @@ impl FolderView {
                 });
             }));
         }
+        // the selection in a Git repository: stage, unstage, and the repository's own commands (issue 2284)
+        if let Some(status) = self.git.as_ref().filter(|_| mp.git_menu && !in_archive && !self.is_search()) {
+            let git_items = crate::git_ui::repo_menu_items(me.clone(), status.root.clone(), items.to_vec());
+            push_opt("git_menu", Item::sub("Git", icon(L::GitBranch), git_items), &mut v, &mut demoted);
+        }
         let props_in_more = mp.properties && mp.in_more("properties");
         if props_in_more {
             demoted.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
@@ -994,6 +1060,9 @@ impl FolderView {
                 git_items.push(Item::action(t!("Git deposu başlat"), icon(L::GitBranchPlus), move |_, cx| crate::git_ui::init_repo(m.clone(), d.clone(), cx)));
                 let (m, d) = (me.clone(), dir.to_path_buf());
                 git_items.push(Item::action(t!("Depoyu klonla…"), icon(L::GitFork), move |w, cx| crate::git_ui::clone_dialog(m.clone(), d.clone(), w, cx)));
+            } else if let Some(status) = &self.git {
+                // inside one: commit, pull, push, fetch (issue 2284)
+                git_items.extend(crate::git_ui::repo_menu_items(me.clone(), status.root.clone(), Vec::new()));
             }
             if !git_items.is_empty() {
                 push_opt("git_menu", Item::sub("Git", icon(L::GitBranch), git_items), &mut v, &mut demoted);
@@ -2891,8 +2960,15 @@ fn open_with_items(me: &Me, session: u64, children: Vec<ShellItem>, cx: &mut App
     let label = v[at].label.clone();
     let rest: Vec<ShellItem> = v.into_iter().enumerate().filter(|(i, _)| *i != at).map(|(_, c)| c).collect();
     let mut items = to_items(me, session, &rest, cx);
-    items.insert(at.min(items.len()), Item::action(label, icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    let at = at.min(items.len());
+    items.insert(at, Item::action(label, icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    items.insert(at + 1, keep_program_item(me));
     items
+}
+
+/// Open with › "Choose a program and remember it…" (issue 826): the program chosen is offered for the type from then on.
+fn keep_program_item(me: &Me) -> Item {
+    Item::action(t!("Bir program seç ve hatırla…"), icon(L::SquarePlus), act(me, |v, w, cx| v.open_with_kept_program(w, cx)))
 }
 
 fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: bool, send_to_names: &[String], cx: &mut App) -> (Pending, Pending, Pending) {
@@ -2924,7 +3000,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
 
     let open_with = match open_with {
         Some(v) => Pending::Ready(Rc::new(open_with_items(me, session, v, cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with()))])),
+        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())), keep_program_item(me)])),
     };
     let new = match new.filter(|_| background) {
         Some(v) => {

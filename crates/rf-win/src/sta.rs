@@ -172,21 +172,44 @@ pub fn run_clipboard(f: impl FnOnce(HWND) + Send + 'static) {
 /// server never answered its activation, and every later menu stood at "Loading..."; a cancel of the call did not free it). So a
 /// thread busy with one job for longer than [`MENU_STUCK_AFTER`] is left behind and the next job starts a new menu thread.
 pub fn run_menu(f: impl FnOnce(HWND) + Send + 'static) {
-    let t = {
-        let mut threads = MENU_THREADS.lock();
-        match threads.last().copied() {
-            Some(t) if !is_stuck(*t.busy_since.lock(), std::time::Instant::now(), MENU_STUCK_AFTER) => t,
-            last => {
-                if last.is_some() {
-                    log::warn!("menus: the menu thread has been busy with one job for over {} s; a new one takes the menus", MENU_STUCK_AFTER.as_secs());
-                }
-                let fresh: &'static ShellThread = Box::leak(Box::new(start("rf-menu-sta", true)));
-                threads.push(fresh);
-                fresh
-            }
-        }
-    };
+    let t = menu_thread();
+    let busy = t.busy_since.lock().is_some();
     post(t, Box::new(f));
+    // A job posted behind one that is running waits for it. If that one hangs, nothing else would come to move this job on (issue
+    // 2756: a right click made while the job before it had hung for less than the limit waited behind it for ever, its "Open with",
+    // "Send to" and "Show more options" at "Loading..."), so look again once the running job would count as stuck.
+    if busy {
+        std::thread::spawn(|| {
+            std::thread::sleep(MENU_STUCK_AFTER + std::time::Duration::from_millis(200));
+            let t = menu_thread();
+            if !t.queue.lock().is_empty() {
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(t.hwnd as *mut _)), WM_RUN, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
+    }
+}
+
+/// The menu thread to use now: the last one, or a new one when the last is stuck. The jobs still queued on a stuck thread move to
+/// the new one (a queued job that needs a session of the stuck thread finds none there and says so, rather than waiting for ever).
+fn menu_thread() -> &'static ShellThread {
+    let mut threads = MENU_THREADS.lock();
+    match threads.last().copied() {
+        Some(t) if !is_stuck(*t.busy_since.lock(), std::time::Instant::now(), MENU_STUCK_AFTER) => t,
+        last => {
+            if last.is_some() {
+                log::warn!("menus: the menu thread has been busy with one job for over {} s; a new one takes the menus", MENU_STUCK_AFTER.as_secs());
+            }
+            let fresh: &'static ShellThread = Box::leak(Box::new(start("rf-menu-sta", true)));
+            if let Some(stuck) = last {
+                let waiting: Vec<Job> = stuck.queue.lock().drain(..).collect();
+                fresh.queue.lock().extend(waiting);
+            }
+            threads.push(fresh);
+            fresh
+        }
+    }
 }
 
 /// Whether a thread that began its current job at `since` (`None`: idle) is stuck by `now`.
@@ -264,6 +287,23 @@ mod tests {
             let _ = tx.send(std::thread::current().id());
         });
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the next menu job ran on a new thread");
+        let _ = release.send(());
+    }
+
+    #[test]
+    fn a_menu_job_queued_behind_one_that_hangs_runs_without_another_menu() {
+        let _menus = MENU_TESTS.lock();
+        // issue 2756: the job is posted while the one before it runs, and no other menu job comes after it
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run_menu(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(30));
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::run_menu(move |_| {
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(super::MENU_STUCK_AFTER + Duration::from_secs(3)).is_ok(), "the queued job moved to a new menu thread");
         let _ = release.send(());
     }
 

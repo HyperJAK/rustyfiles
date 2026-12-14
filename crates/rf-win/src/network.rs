@@ -23,6 +23,18 @@ pub fn server_root(path: &Path) -> Option<String> {
     (!rest.is_empty() && !rest.contains('\\')).then(|| rest.to_string())
 }
 
+/// `\\server\share` or `\\server\share\` (a share itself, not a folder in it) → `Some("\\server\share")`.
+pub fn share_root(path: &Path) -> Option<String> {
+    let s = path.to_str()?;
+    let rest = s.strip_prefix(r"\\")?;
+    if rest.starts_with('?') || rest.starts_with('.') {
+        return None;
+    }
+    let mut parts = rest.trim_end_matches('\\').split('\\');
+    let (server, share) = (parts.next()?, parts.next()?);
+    (!server.is_empty() && !share.is_empty() && parts.next().is_none()).then(|| format!(r"\\{server}\{share}"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Share {
     pub name: String,
@@ -285,6 +297,16 @@ mod tests {
     }
 
     #[test]
+    fn a_share_is_told_from_its_server_and_from_a_folder_in_it() {
+        assert_eq!(share_root(Path::new(r"\\nas\media")), Some(r"\\nas\media".into()));
+        assert_eq!(share_root(Path::new(r"\\nas\media\")), Some(r"\\nas\media".into()));
+        assert_eq!(share_root(Path::new(r"\\nas")), None);
+        assert_eq!(share_root(Path::new(r"\\nas\media\films")), None);
+        assert_eq!(share_root(Path::new(r"\\?\C:\x")), None);
+        assert_eq!(share_root(Path::new(r"C:\x")), None);
+    }
+
+    #[test]
     fn server_root_parsing() {
         assert_eq!(server_root(Path::new(r"\\nas")), Some("nas".into()));
         assert_eq!(server_root(Path::new(r"\\nas\")), Some("nas".into()));
@@ -311,6 +333,29 @@ pub fn map_drive_dialog(owner: isize) {
     // SAFETY: plain Win32 dialog call on a valid (or null) owner window
     unsafe {
         let _ = WNetConnectionDialog(HWND(owner as *mut _), RESOURCETYPE_DISK.0);
+    }
+}
+
+/// Windows' "Map network drive" dialog for one share (`\\server\share`), its folder filled in and fixed, as File Explorer's own
+/// "Map network drive…" on a share does: only the letter is chosen (issue 1666: on a server's page the share's address had to be
+/// typed again each time). Modal to `owner`; returns when it closes.
+pub fn map_share_dialog(owner: isize, share: &str) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::NetworkManagement::WNet::{CONNDLG_RO_PATH, CONNDLG_USE_MRU, CONNECTDLGSTRUCTW, NETRESOURCEW, RESOURCETYPE_DISK, WNetConnectionDialog1W};
+    let mut remote = crate::wide::wide(share);
+    let mut res = NETRESOURCEW { dwType: RESOURCETYPE_DISK, lpRemoteName: windows::core::PWSTR(remote.as_mut_ptr()), ..Default::default() };
+    let mut dlg = CONNECTDLGSTRUCTW {
+        cbStructure: std::mem::size_of::<CONNECTDLGSTRUCTW>() as u32,
+        hwndOwner: HWND(owner as *mut _),
+        lpConnRes: &mut res,
+        dwFlags: CONNDLG_RO_PATH | CONNDLG_USE_MRU,
+        dwDevNum: 0,
+    };
+    // SAFETY: the structures and the name's buffer outlive the modal call
+    let r = unsafe { WNetConnectionDialog1W(&mut dlg) };
+    // (the user may also just close it: NO_ERROR or ERROR_CANCELLED's 1223 and the -1 it gives then are not worth a line)
+    if r.0 != 0 && r.0 != 1223 && r.0 != u32::MAX {
+        log::warn!("map network drive {share}: {}", r.0);
     }
 }
 

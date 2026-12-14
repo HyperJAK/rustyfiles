@@ -3449,5 +3449,12 @@ pub const EN: &[(&str, &str)] = &[
     ("Birden çok klasör…", "Several folders…"),
     ("Birden çok klasör oluştur", "Create several folders"),
     ("Her satıra bir klasör adı yazın.", "Type one folder name on each line."),
+    ("Ctrl+Shift+Enter: yönetici olarak", "Ctrl+Shift+Enter: as administrator"),
+    ("Bir program seç ve hatırla…", "Choose a program and remember it…"),
+    ("Kayda ekle (stage)", "Stage"),
+    ("Kayıttan çıkar (unstage)", "Unstage"),
+    ("Kayda ekleniyor", "Staging"),
+    ("Kayıttan çıkarılıyor", "Unstaging"),
+    ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
 ];
 

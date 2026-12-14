@@ -8107,6 +8107,32 @@ impl FolderView {
         .detach();
     }
 
+    /// Whether this view is the folder of an Open/Save window.
+    pub(crate) fn is_picking(&self) -> bool {
+        self.picking
+    }
+
+    /// The context menu's "Open". In an Open/Save window it opens the files in their programs, as the Open of Windows' own dialog
+    /// does (issue 1267: it picked the file, as the dialog's Open button does, so a file could not be looked at before uploading
+    /// it); a folder still opens in the dialog. Anywhere else it is Enter.
+    pub(crate) fn open_selected_from_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.picking || self.home_target().is_some() {
+            return self.open_selected(cx);
+        }
+        let sel: Vec<u32> = match self.cursor.and_then(|c| self.visible.get(c)).copied() {
+            Some(c) if self.selected.len() <= 1 => vec![c],
+            _ => self.selected.iter().copied().collect(),
+        };
+        if sel.iter().any(|&i| self.entries[i as usize].is_dir()) {
+            return self.open_selected(cx);
+        }
+        for i in sel {
+            if let Some(path) = self.path_of(i) {
+                open_in_background(path, cx);
+            }
+        }
+    }
+
     pub fn open_selected(&mut self, cx: &mut Context<Self>) {
         // Home's recent item, from rustyfiles' menu on it
         if let Some(path) = self.home_target() {
