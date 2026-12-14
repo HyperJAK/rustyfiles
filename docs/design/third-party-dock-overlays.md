@@ -38,7 +38,7 @@ its requested logical width plus one. Requests are clamped to 512 logical
 pixels. RustyFiles polls the request and heartbeat and reserves a dedicated slot before
 the tray strip, status controls, clock and notification controls. When the
 request is zero or absent, the slot is removed and the dock returns to its
-normal width. The consumer must clear its request when it shuts down.
+normal width. Consumers should clear their request on shutdown; if a consumer crashes, RustyFiles expires the request after five seconds without a heartbeat.
 
 The slot rectangle is published separately from the whole glass rectangle.
 A consumer must create its non-activating overlay only inside the slot, not
