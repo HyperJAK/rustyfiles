@@ -1207,6 +1207,9 @@ pub struct Settings {
     /// The file's details under its preview (type, size, dates, location, the hash button). Asked for on the rustyfiles Discord: "Hope
     /// the Properties can have an option to hide".
     pub preview_details: bool,
+    /// The details in the preview pane end without the "Calculate hash" button (issue 784: "hash calculation cannot be disabled in
+    /// the preview panel"). Off by default: the button stays, and the hashes stay in Properties either way.
+    pub preview_hide_hash: bool,
     pub preview_autoplay_video: bool,
     /// Two files selected: the preview pane shows their diff at once, without its Compare button being pressed (issue 1915).
     /// Off by default: two unrelated files would fill the pane with red and green.
@@ -2422,6 +2425,7 @@ impl Default for Settings {
             theme_folder: String::new(),
             tab_terminal_button: true,
             preview_details: true,
+            preview_hide_hash: false,
             preview_autoplay_video: false,
             preview_pair_diff: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,

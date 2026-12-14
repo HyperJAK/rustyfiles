@@ -3842,6 +3842,16 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Önizlemenin altında türü, boyutu, tarihleri ve konumu gösterir")),
         sw("preview-details", p, s.preview_details, |s, v| s.preview_details = v),
     )));
+    // (issue 784)
+    if s.preview_details {
+        v.push((ag(AppearanceGroup::Preview), card(
+            p,
+            L::Hash,
+            t!("Önizlemede hash düğmesini gizle"),
+            Some(t!("Karmalar Özellikler'de kalır")),
+            sw("preview-hide-hash", p, s.preview_hide_hash, |s, v| s.preview_hide_hash = v),
+        )));
+    }
     v.push((ag(AppearanceGroup::Preview), card(
         p,
         L::Play,

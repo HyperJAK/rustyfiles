@@ -3499,5 +3499,8 @@ pub const EN: &[(&str, &str)] = &[
     // Small pictures at their own size (issue 2542)
     ("Küçük resimleri büyütme", "Don't enlarge small pictures"),
     ("Kutusundan küçük bir resim kendi boyutunda, ortada gösterilir", "A picture smaller than its tile is shown at its own size, centred"),
+    // Hiding the preview pane's hash button (issue 784)
+    ("Önizlemede hash düğmesini gizle", "Hide the hash button in the preview"),
+    ("Karmalar Özellikler'de kalır", "The hashes stay in Properties"),
 ];
 

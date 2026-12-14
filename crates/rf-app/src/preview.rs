@@ -1638,8 +1638,9 @@ impl Preview {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_folder_size(path2.clone(), cx)))
                     .into_any_element()
             })
-        } else if rf_win::sftp::is_sftp(&path) || rf_win::adb::is_adb(&path) {
-            // (no hashes for a file on an SFTP server or ADB device: hashing reads the file, which is not local, issues 1379, 1677)
+        } else if rf_win::sftp::is_sftp(&path) || rf_win::adb::is_adb(&path) || cx.global::<crate::settings::Settings>().preview_hide_hash {
+            // (no hashes for a file on an SFTP server or ADB device: hashing reads the file, which is not local, issues 1379, 1677;
+            // nor when the user hid the button, issue 784)
             None
         } else {
             let path2 = path.clone();
