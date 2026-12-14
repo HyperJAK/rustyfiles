@@ -23,6 +23,7 @@ pub mod shelf;
 pub mod shield;
 pub mod sort;
 pub mod sortkeys;
+pub mod syncstate;
 pub mod dcjpeg;
 pub mod thumbcache;
 pub mod tags;

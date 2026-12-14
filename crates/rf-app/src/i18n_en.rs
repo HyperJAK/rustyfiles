@@ -3456,5 +3456,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayda ekleniyor", "Staging"),
     ("Kayıttan çıkarılıyor", "Unstaging"),
     ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
+    // Sync badge (issue 2198)
+    ("Eşitleme bekliyor", "Sync pending"),
+    ("Eşitleme hatası", "Sync error"),
+    ("Eşitleme dışında", "Excluded from sync"),
 ];
 
