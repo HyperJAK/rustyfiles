@@ -746,6 +746,18 @@ impl FolderView {
                             }
                         });
                     }
+                    // (issue 615: with a copy program such as TeraCopy set to take over Explorer's copies, a paste here never reached it,
+                    // even with our own engine off: Windows' file engine was called directly. Windows' own paste, the one File Explorer
+                    // runs, goes through the shell extensions that such a program installs.)
+                    Some((paths, _)) if cx.global::<crate::settings::Settings>().paste_by_windows && paths.iter().all(|p| p.is_absolute()) => {
+                        log::info!("paste: {} item(s) handed to Windows' own paste (Settings)", paths.len());
+                        let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
+                        rf_win::sta::run(move |owner| {
+                            if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
+                                log::warn!("paste by Windows: {e:#}");
+                            }
+                        });
+                    }
                     Some((paths, kind)) => crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select),
                     None => crate::status_center::paste_virtual_with_owner(cx, Some(origin), dir, select),
                 }

@@ -1624,6 +1624,10 @@ pub struct Settings {
     /// Our own parallel engine for copies, moves to other drives and permanent deletes
     /// (off: Windows' engine for everything, like Explorer).
     pub fast_file_ops: bool,
+    /// Ctrl+V with files on the clipboard is Windows' own paste (the folder's "paste" verb, as File Explorer runs it), so a copy
+    /// program that takes over Explorer's copies (TeraCopy) does the paste (issue 615). Off: the paste is ours, with the Status Center.
+    #[serde(default)]
+    pub paste_by_windows: bool,
     /// Disk kinds chosen by hand for the copy engine, by drive ("E:"): they win over what Windows reports (Settings › Advanced ›
     /// Disk kinds for copying). A drive not named here is detected.
     #[serde(default)]
@@ -2390,6 +2394,7 @@ impl Default for Settings {
             folder_size_on_disk: false,
             folder_size_on_hover: false,
             fast_file_ops: true,
+            paste_by_windows: false,
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
             fast_empty_bin: false,

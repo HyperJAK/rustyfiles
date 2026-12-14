@@ -6045,6 +6045,13 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Kopyalama, başka sürücüye taşıma ve kalıcı silme kendi paralel motorumuzla. Kapalıyken her şey Windows'un motoruyla yapılır.")),
             sw("fast-ops", p, s.fast_file_ops, |s, v| s.fast_file_ops = v),
         ),
+        card(
+            p,
+            L::ClipboardPaste,
+            t!("Yapıştırmayı Windows yapsın"),
+            Some(t!("Ctrl+V ile yapıştırma Dosya Gezgini'nin yaptığı gibi Windows'a bırakılır; TeraCopy gibi kopyalama programları onu üstlenebilir. İlerleme Durum Merkezi'nde görünmez.")),
+            sw("paste-by-windows", p, s.paste_by_windows, |s, v| s.paste_by_windows = v),
+        ),
         disk_kinds(p, s, cx),
     ]);
     part_at(out.len(), Sub::FilesDelete);

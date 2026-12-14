@@ -3431,5 +3431,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Geri Dönüşüm Kutusu'nu hızlı boşalt", "Empty the Recycle Bin quickly"),
     ("Boşaltırken kutudaki dosyalar kendi paralel motorumuzla silinir; kalanları Windows boşaltır. Büyük bir kutu dakikalar yerine saniyeler sürer.", "When emptying, the files in the bin are deleted by our own parallel engine and Windows empties what is left. A big bin takes seconds instead of minutes."),
     ("Sürücüyü iyileştir ve birleştir…", "Optimize and defragment drive…"),
+    ("Yapıştırmayı Windows yapsın", "Let Windows do the paste"),
+    ("Ctrl+V ile yapıştırma Dosya Gezgini'nin yaptığı gibi Windows'a bırakılır; TeraCopy gibi kopyalama programları onu üstlenebilir. İlerleme Durum Merkezi'nde görünmez.", "A paste with Ctrl+V is left to Windows, as File Explorer does it, so copy programs such as TeraCopy can take it over. Its progress is not shown in the Status Center."),
 ];
 
