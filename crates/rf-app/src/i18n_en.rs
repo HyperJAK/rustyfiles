@@ -3593,5 +3593,12 @@ pub const EN: &[(&str, &str)] = &[
     ("Yer imleri çubuğuna ekle", "Add to bookmarks bar"),
     ("Vim tuşları", "Vim keys"),
     ("Dosya listesinde j ve k aşağı ve yukarı gider, h ve - üst klasöre çıkar, l klasörü açar, gg ve G ilk ve son öğeye gider, / arama kutusunu açar", "In the file list j and k move down and up, h and - go to the parent folder, l opens a folder, gg and G go to the first and last item, / opens the search box"),
+    // round 4 batch C
+    // The wheel over the tabs switches them (issue 1776)
+    ("Fare tekerleği sekmeler arasında geçsin", "The mouse wheel switches tabs"),
+    ("İmleç sekmelerin üzerindeyken tekerleği çevirmek bir sonraki ya da önceki sekmeye geçer.", "Turning the wheel with the pointer over the tabs moves to the next or previous tab."),
+    // No rim on the glass of a window that fills the screen (issue 2755)
+    ("Ekranı kaplayan pencerede kenar kırılması olmasın", "No edge refraction on a window that fills the screen"),
+    ("Büyütülmüş ya da tam ekran bir pencerenin camı kenarlarında bükülmez, ışık ve gölge çizgisi almaz; kenarlar ekranın kenarında düz kalır.", "The glass of a maximized or full-screen window doesn't bend at its edges and gets no light or shade line there; the edges stay flat against the screen's edges."),
 ];
 

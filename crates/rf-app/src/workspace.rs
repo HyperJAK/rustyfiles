@@ -697,6 +697,9 @@ pub struct Workspace {
     /// The engine has drawn this window's glass and the window is see-through now. Until then it keeps its Mica: a transparent window
     /// with nothing behind it shows the desktop through the palette's translucent layers.
     glass_shown: bool,
+    /// Whether the engine was last told to draw this window's glass without its rim (`sync_glass_edges`, issue 2755); `None`: not told
+    /// since the glass was attached.
+    glass_flat: Option<bool>,
     /// How the engine last said it keeps the windows out of the capture: the settings page's note depends on it, and the engine can
     /// change it later (a session that fails makes it fall back).
     glass_capture: rf_win::glass::CaptureMode,
@@ -773,6 +776,8 @@ pub struct Workspace {
     sidebar_edge: i8,
     _sidebar_edge_task: Option<Task<()>>,
     tab_scrolled_to: Option<usize>,
+    /// Wheel travel over the tab strip not yet worth a whole notch (Settings > "The wheel over the tabs switches them", issue 1776).
+    tab_wheel_rest: f32,
     /// Whether the last frame drew the tabs in the column at the left (issue 1790): a change of it starts the other strip at
     /// the top of its own list.
     tabs_vertical: bool,
@@ -2183,6 +2188,7 @@ impl Workspace {
             glass_dark: None,
             glass_failed: false,
             glass_shown: false,
+            glass_flat: None,
             glass_capture: rf_win::glass::CaptureMode::Off,
             glass_gen: 0,
             sidebar_lens: false,
@@ -2231,6 +2237,7 @@ impl Workspace {
             sidebar_edge: 0,
             _sidebar_edge_task: None,
             tab_scrolled_to: None,
+            tab_wheel_rest: 0.,
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
@@ -3000,6 +3007,25 @@ impl Workspace {
         self.finish_address_edit();
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// The wheel turned over the strip of tabs. With Settings > "The wheel over the tabs switches them" on, each notch moves one tab
+    /// (down or right: the next, up or left: the previous, stopping at the ends) instead of scrolling the strip (issue 1776: asked for
+    /// as in QTTabBar). Off: the strip scrolls, as before.
+    fn wheel_over_tabs(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<crate::settings::Settings>().tab_wheel_switches || self.tabs.len() < 2 {
+            return;
+        }
+        cx.stop_propagation();
+        let lines = match ev.delta {
+            ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
+            ScrollDelta::Pixels(p) => f32::from(if p.y != px(0.) { p.y } else { p.x }) / 16.0,
+        };
+        // (a touchpad sends many small steps: they add up to a notch before a tab changes)
+        let notches = rf_win::appvolume::take_notches(&mut self.tab_wheel_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
+        if let Some(ix) = tab_after_wheel(self.active, self.tabs.len(), notches) {
+            self.activate(ix, window, cx);
+        }
     }
 
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -4526,7 +4552,9 @@ impl Workspace {
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
             // Keep TitleBar's WindowControlArea::Drag from making tabs HTCAPTION on Windows (which skips SetCapture and breaks tab drag-out).
-            .occlude();
+            .occlude()
+            // (issue 1776: with the setting on, the wheel over the tabs moves to the next or previous tab, as in QTTabBar)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| this.wheel_over_tabs(ev, window, cx)));
         if self.tab_scrolled_to != Some(self.active) {
             // only when the active tab changes, so manual scrolling is not fought every frame
             self.tab_scrolled_to = Some(self.active);
@@ -9868,6 +9896,7 @@ impl Workspace {
         }
         self.glass_hwnd = hwnd;
         self.glass_dark = Some(dark);
+        self.glass_flat = None;
         self.rail_peek_bg = None;
         // this is a window the user works in: its glass may freeze while it is not in front, if the setting is on (a dock island or a
         // menu never does)
@@ -9939,6 +9968,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Settings > HyperGlass > "No edge refraction on a window that fills the screen" (issue 2755): a maximised or full-screen window's
+    /// glass is drawn without its rim (no bending, light or shade at the edges, which lie on the screen's own edges then), any other
+    /// window's with it. Called from `render`, which a maximise, a restore and a change of the setting all bring; the engine is told
+    /// only when the answer changes, on its cheap path (one constant, no new picture of the screen).
+    fn sync_glass_edges(&mut self, window: &Window, cx: &App) {
+        if self.glass_hwnd == 0 || !self.glass_shown {
+            return;
+        }
+        let flat = cx.global::<crate::settings::Settings>().hg_flat_maximized && (window.is_maximized() || window.is_fullscreen());
+        if self.glass_flat == Some(flat) {
+            return;
+        }
+        // (nothing else sets this window's effects: the defaults are the window's normal glass)
+        let effects = rf_win::glass::GlassEffects { rim_edges: if flat { [0.0; 4] } else { [1.0; 4] }, ..Default::default() };
+        rf_win::glass::set_effects(self.glass_hwnd, effects);
+        self.glass_flat = Some(flat);
+    }
+
     /// Takes the glass off (the backdrop changed). Safe to call without glass.
     fn stop_glass(&mut self, window: &mut Window) {
         self.glass_gen = self.glass_gen.wrapping_add(1);
@@ -9986,6 +10033,7 @@ impl Render for Workspace {
             }
         }
         crate::image_cache::set_ui_scale(window.scale_factor());
+        self.sync_glass_edges(window, cx);
         // the text size (Settings > Appearance, issue 89): the window's base size, which the texts are given in
         let rem = crate::settings::rem_for(cx.global::<crate::settings::Settings>().text_percent);
         if f32::from(window.rem_size()) != rem {
@@ -11840,6 +11888,33 @@ pub(crate) fn tab_index_for_number(num: usize, tab_count: usize, enabled: bool, 
     } else {
         let ix = num - 1;
         (ix < tab_count).then_some(ix)
+    }
+}
+
+/// The tab a turn of `notches` of the wheel over the tab strip moves to from `active` (issue 1776). The wheel turned towards the user
+/// (negative, as the toolkit reports it) goes on to the tabs on the right, away from the user back to the left; it stops at the first
+/// and the last tab. `None`: no notch, or already at that end.
+fn tab_after_wheel(active: usize, tab_count: usize, notches: i32) -> Option<usize> {
+    if notches == 0 || tab_count == 0 {
+        return None;
+    }
+    let ix = (active as i64 - notches as i64).clamp(0, tab_count as i64 - 1) as usize;
+    (ix != active).then_some(ix)
+}
+
+#[cfg(test)]
+mod tab_wheel_tests {
+    use super::tab_after_wheel;
+
+    #[test]
+    fn the_wheel_steps_through_the_tabs_and_stops_at_the_ends() {
+        assert_eq!(tab_after_wheel(1, 4, -1), Some(2), "turned down: the next tab");
+        assert_eq!(tab_after_wheel(1, 4, 1), Some(0), "turned up: the previous tab");
+        assert_eq!(tab_after_wheel(1, 4, -5), Some(3), "a fast turn stops at the last tab");
+        assert_eq!(tab_after_wheel(3, 4, -1), None, "already the last");
+        assert_eq!(tab_after_wheel(0, 4, 2), None, "already the first");
+        assert_eq!(tab_after_wheel(2, 4, 0), None);
+        assert_eq!(tab_after_wheel(0, 0, -1), None);
     }
 }
 
