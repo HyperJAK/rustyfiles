@@ -188,6 +188,8 @@ pub struct MiddleIsland {
     right: reorder::RightGuard,
     /// Every slot as it was drawn last (x, width; the window's units): what a drag measures the pointer against.
     last_slots: Vec<(f32, f32)>,
+    /// The item a left press in the strip under the glass was over (issue 2163), clicked when the button comes up over it too.
+    strip_press: Option<usize>,
     /// The look at Escape and the buttons while an icon is in the hand.
     drag_watch: Option<gpui_kit::Task<()>>,
     /// The apps (keys) that have a window asking for attention: their icon carries a dot (`rf_win::dock::attention`).
@@ -279,6 +281,7 @@ impl MiddleIsland {
             swallow_click: false,
             right: reorder::RightGuard::default(),
             last_slots: Vec::new(),
+            strip_press: None,
             drag_watch: None,
             wanting: Vec::new(),
             badges: Vec::new(),
@@ -638,6 +641,11 @@ impl MiddleIsland {
         let at = if host::vertical(cx) { point(at.y, at.x) } else { at };
         let k = host::size_on(self.mon, cx);
         let point = (f32::from(at.x) / k, f32::from(at.y) / k);
+        // (issue 2163: the strip between the glass and the screen's edge is the item's above it, as on Windows' taskbar)
+        self.strip_press = strip_item(self.last_glass, &self.last_slots, &self.items, point);
+        if self.strip_press.is_some() {
+            self.swallow_click = false;
+        }
         if shows_desktop(clicks, self.last_glass, &self.last_icons, point) {
             // While HyperIsland has something (shown, or closed by the user), the double click on the island's empty glass is
             // HyperIsland's: it goes round what is there, closed included (user, 2026-12-13). With nothing there it shows the desktop,
@@ -661,7 +669,14 @@ impl MiddleIsland {
         if let Some(d) = self.drag.as_mut() {
             d.moved(f32::from(at.x) / k, f32::from(at.y) / k, self.last_glass, &self.last_slots, now);
         }
+        let strip = self.strip_press.take();
         self.released(cx);
+        if let Some(ix) = strip
+            && self.drag.is_none()
+            && strip_item(self.last_glass, &self.last_slots, &self.items, (f32::from(at.x) / k, f32::from(at.y) / k)) == Some(ix)
+        {
+            self.click(ix, cx);
+        }
     }
 
     fn released(&mut self, cx: &mut Context<Self>) {
@@ -1316,6 +1331,16 @@ fn screen_center_x(glass_left: i32, x: f32, w: f32, unit: f32) -> f32 {
 }
 
 /// The left and right edge on the screen (device px) of an item that stands `x` from the glass's left edge and is `w` wide at rest.
+/// The app or place whose slot lies above `point` when the point is in the strip under the glass (`glass`, `slots` and `point` in the
+/// window's units along the dock's edge). `None` on the glass itself, between items, or over the separator. Pure.
+fn strip_item(glass: [f32; 4], slots: &[(f32, f32)], items: &[DockItem], point: (f32, f32)) -> Option<usize> {
+    if glass[3] <= 0.0 || point.1 < glass[1] + glass[3] {
+        return None;
+    }
+    let ix = slots.iter().position(|&(x, w)| point.0 >= x && point.0 < x + w)?;
+    matches!(items.get(ix), Some(DockItem::App(_) | DockItem::Place(_))).then_some(ix)
+}
+
 fn min_target_span(glass_left: i32, x: f32, w: f32, unit: f32) -> (i32, i32) {
     ((glass_left as f32 + x * unit).round() as i32, (glass_left as f32 + (x + w) * unit).round() as i32)
 }
@@ -1644,6 +1669,16 @@ impl Render for MiddleIsland {
             glass_px[3] / env.scale
         };
         let physical_glass = physical(glass_px);
+        // (issue 2163: the window reaches down to the screen's edge under the glass; that strip takes the pointer too, so a pointer
+        // pushed against the edge is still on the dock and a click there is the item's above it)
+        let below = vh * scale - (glass_px[1] + glass_px[3]);
+        let boxes = if below >= 1.0 {
+            let mut b = boxes;
+            b.push(physical([glass_px[0], glass_px[1] + glass_px[3], glass_px[2], below]));
+            b
+        } else {
+            boxes
+        };
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
         let snow = (!empty && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), rf_win::dock::layout::px(radius(), scale) as f32 / env.scale, pal.mix < 0.5));
@@ -2146,6 +2181,22 @@ mod tests {
     use super::format_task_title;
     use super::nth_app;
     use super::take_idle_pins;
+
+    #[test]
+    fn the_strip_under_the_glass_belongs_to_the_item_above_it() {
+        use rf_win::dock::{DockItem, Place};
+        let items = [DockItem::Place(Place::Downloads), DockItem::Separator, DockItem::Place(Place::RecycleBin)];
+        let slots = [(10.0, 44.0), (60.0, 1.0), (70.0, 44.0)];
+        let glass = [0.0, 30.0, 120.0, 72.0];
+        // (issue 2163) under the glass, over an item: that item
+        assert_eq!(super::strip_item(glass, &slots, &items, (20.0, 103.0)), Some(0));
+        assert_eq!(super::strip_item(glass, &slots, &items, (80.0, 102.0)), Some(2));
+        // on the glass: the item's own cell takes it, not the strip
+        assert_eq!(super::strip_item(glass, &slots, &items, (20.0, 90.0)), None);
+        // the separator and the room between items: nothing
+        assert_eq!(super::strip_item(glass, &slots, &items, (60.5, 103.0)), None);
+        assert_eq!(super::strip_item(glass, &slots, &items, (57.0, 103.0)), None);
+    }
 
     #[test]
     fn two_pins_of_one_program_keep_their_own_pictures() {
