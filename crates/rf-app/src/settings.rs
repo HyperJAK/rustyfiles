@@ -1332,6 +1332,8 @@ pub struct Settings {
     /// Ctrl+Shift and a drive's letter opens that drive in the tab, as in xplorer2 (issue 1723). Off by default: those keys keep
     /// their commands (Ctrl+Shift+C copies the path, +D splits the tab); with it on, a drive that is there wins over them.
     pub drive_shortcuts: bool,
+    /// The size of the Recycle Bin's rows and pictures, a step of `recycle_view::BIN_SIZES` (issue 192). 0, the size it always had.
+    pub recycle_row_size: u8,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
     /// suggestion, 2026-11-18). Duplicating a tab keeps its folder either way.
     pub new_tab_opens: NewTabOpens,
@@ -2294,6 +2296,7 @@ impl Default for Settings {
             focus_new_tab: false,
             reuse_open_tab: false,
             drive_shortcuts: false,
+            recycle_row_size: 0,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,

@@ -66,6 +66,7 @@ const ONLY_RESET_ALL: &[&str] = &[
 
     "dock_hide_places", "drive_place_icons", "drive_places", "explorer_sidebar_width", 
     "hd_pinned_top", "own_thumbnails", "restore_session", "sidebar_bin_in_list", 
+    "recycle_row_size", 
 ];
 
 /// The fields drawn on a sub-page: resetting that page puts exactly these back to their defaults.
@@ -177,7 +178,7 @@ const FIELD_NAMES: &[&str] = &[
     "background_offered", "background_notice_due", "show_extensions", "hide_shortcut_extensions", 
     "keybindings", "dialog_folders", "dialog_last_folders", "dialog_windows_apps", "dialog_custom_apps", "window", 
     "window_display", "date_format", "startup", "startup_pages", "focus_new_tab", "new_tab_opens", 
-    "reuse_open_tab", "drive_shortcuts", 
+    "reuse_open_tab", "drive_shortcuts", "recycle_row_size", 
     "new_tab_folder", "last_tab_close", "tab_close_buttons", "tabs_reach_top", "menu_side_buttons", 
     "menu_show_all", "new_tab_address", "backspace_to_parent", "ctrl_number_tabs", 
     "ctrl_9_last_tab", "pages_in_new_tab", "item_hover_details", "launch_in_new_window", 
