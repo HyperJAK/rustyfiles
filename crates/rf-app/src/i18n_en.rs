@@ -3548,5 +3548,7 @@ pub const EN: &[(&str, &str)] = &[
     // Archives with a default program of their own (issue 1655)
     ("Varsayılan programı olan arşivler o programla açılsın", "Open archives in their default program"),
     ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
+    // A Save dialog in a folder the user may not write in (issue 1422)
+    ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
 ];
 

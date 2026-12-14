@@ -139,6 +139,22 @@ pub fn zone_blocked(path: &Path) -> bool {
     })
 }
 
+/// Whether this user is refused the writing of `target`: the file itself when it is there, else a new file in its folder (tried with a
+/// file that is deleted as it is closed). Only a refusal counts (access denied); a file another program holds open, a folder that
+/// cannot be reached or anything else is left to the program that saves, as Windows' Save dialog leaves it. Blocks on the disk.
+pub fn write_refused(target: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let tried = if target.exists() {
+        std::fs::OpenOptions::new().write(true).open(target).map(drop)
+    } else {
+        let Some(dir) = target.parent() else { return false };
+        let probe = dir.join(format!(".rustyfiles-write-test-{}.tmp", std::process::id()));
+        std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(probe).map(drop)
+    };
+    tried.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// The named data streams of a file or folder (NTFS alternate data streams): (name, bytes).
 /// The unnamed stream, which is the file's own content, is left out. Empty on file systems
 /// without streams and for items that can't be read.

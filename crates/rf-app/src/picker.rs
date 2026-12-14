@@ -1010,11 +1010,26 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
                     target.set_file_name(format!("{name}.{ext}"));
                 }
             }
-            if target.exists() && s.req.overwrite_prompt {
-                confirm_overwrite(target, window, cx);
-                return;
-            }
-            finish(ws, vec![target], window, cx);
+            // A place this user may not write in is said here, as Windows' dialog says it (issue 1422: UpNote's Save As to the root of C:
+            // closed the dialog, saved nothing and said nothing). Asked off the interface's thread: a share can be slow to answer.
+            let overwrite = s.req.overwrite_prompt;
+            cx.spawn_in(window, async move |ws, cx| {
+                let probe = target.clone();
+                let refused = cx.background_executor().spawn(async move { rf_win::fileinfo::write_refused(&probe) }).await;
+                let _ = ws.update_in(cx, |ws, window, cx| {
+                    if ws.picker().is_none() {
+                        return;
+                    }
+                    if refused {
+                        return tell(t!("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin."), window, cx);
+                    }
+                    if target.exists() && overwrite {
+                        return confirm_overwrite(target, window, cx);
+                    }
+                    finish(ws, vec![target], window, cx);
+                });
+            })
+            .detach();
         }
     }
 }
