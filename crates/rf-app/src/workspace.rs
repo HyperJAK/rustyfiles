@@ -1485,6 +1485,9 @@ fn one_selected_file(tab: &FolderView) -> Option<PathBuf> {
 /// True for a picture that a double click or Enter should show in DirectLook (Settings → DirectLook → "Open pictures in
 /// DirectLook") instead of handing it to the system's photo viewer, whose arrows only walk the folder it was given.
 pub(crate) fn opens_in_look(path: &std::path::Path, cx: &App) -> bool {
+    if rf_win::ftp::is_remote(path) {
+        return false;
+    }
     let s = cx.global::<crate::settings::Settings>();
     s.look_pictures_open
         && s.directlook_enabled
@@ -2520,6 +2523,10 @@ impl Workspace {
             FolderEvent::Picked(paths) => crate::picker::picked(this, paths.clone(), window, cx),
             FolderEvent::SidebarMenu(path) => this.sidebar_menu(path.clone(), window, cx),
             FolderEvent::ToOtherPane(kind, paths) => {
+                if paths.iter().any(|p| rf_win::adb::is_adb(p)) {
+                    crate::shell_view::adb_read_only_notice(cx);
+                    return;
+                }
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
                         Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
@@ -3332,7 +3339,7 @@ impl Workspace {
         let settings = cx.global::<crate::settings::Settings>();
         if settings.space_quicklook {
             match self.active_tab().read(cx).preview_target() {
-                Some((path, _)) if crate::archive_view::split_inside(&path).is_none() => crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path)),
+                Some((path, _)) if !rf_win::adb::is_adb(&path) && crate::archive_view::split_inside(&path).is_none() => crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path)),
                 target => log::info!("quicklook: Space with nothing QuickLook can open ({:?})", target.map(|(p, _)| p)),
             }
             return;
@@ -3354,7 +3361,7 @@ impl Workspace {
             let tab = self.active_tab().read(cx);
             // (the upper one on the left; a selection of thousands is not walked for this)
             let two = if tab.selected.len() == 2 { tab.selection_shown_with_kind() } else { Vec::new() };
-            if let Some((left, right)) = look_pair(&two, |p| crate::archive_view::split_inside(p).is_some()) {
+            if let Some((left, right)) = look_pair(&two, |p| rf_win::adb::is_adb(p) || crate::archive_view::split_inside(p).is_some()) {
                 // the item under the cursor is one of the two: moving off it shows that next item alone, as before
                 *LOOK_FOLLOWED.lock().unwrap() = tab.preview_target().map(|(p, _)| p);
                 crate::look::ipc::send(crate::look::ipc::Msg::Compare(left, right), true);
@@ -3373,7 +3380,7 @@ impl Workspace {
                 return;
             }
         }
-        let target = self.active_tab().read(cx).preview_target().map(|(p, e)| (p, e.size));
+        let target = self.active_tab().read(cx).preview_target().filter(|(p, _)| !rf_win::adb::is_adb(p)).map(|(p, e)| (p, e.size));
         match (open, target) {
             (true, _) => return self.close_direct_look(cx),
             (false, Some((path, size))) => {
@@ -5679,6 +5686,10 @@ impl Workspace {
             crate::shell_view::sftp_read_only_notice(cx);
             return;
         }
+        if rf_win::adb::is_adb(&path) {
+            crate::shell_view::adb_read_only_notice(cx);
+            return;
+        }
         let Some(old) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
         let me = cx.entity().downgrade();
         crate::prompt::show(
@@ -6268,20 +6279,22 @@ impl Workspace {
         }
 
         let tab = self.active_tab().read(cx);
+        let in_adb = tab.location().path().is_some_and(rf_win::adb::is_adb);
         let in_folder = tab.location().path().is_some();
         let (sel, _, _) = tab.selection_summary();
         let has_sel = sel > 0;
         // the Extract button (discussion 677) is for a selection of archives only; worked out only while the button is on, and only for a
         // selection a glance can take in
         let archives_sel = has_sel
+            && !in_adb
             && sel <= 200
             && cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "extract")
             && tab.selection_paths().iter().all(|p| rf_archive::is_supported(p));
         // a phone's folder takes a cut, a delete and a paste through Windows' engine (issue 221); its items are not renamed here
         let in_shell = matches!(tab.location(), Location::Shell { .. });
         let can_organize = can_sort_or_filter(tab.location());
-        let writable_sel = has_sel;
-        let renamable_sel = has_sel && !in_shell;
+        let writable_sel = has_sel && !in_adb;
+        let renamable_sel = has_sel && !in_shell && !in_adb;
         let preview_open = self.preview_open && !self.preview_no_room;
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let command_width = if windows_theme && self.viewport_w >= 1200. { px(46.) } else { px(36.) };
@@ -6289,7 +6302,7 @@ impl Workspace {
         let view_label = (windows_theme && self.viewport_w >= 1200.).then(|| crate::i18n::tx("Görünüm", "View"));
         let filter_on = self.filter_bar;
         let can_filter = filter_button_enabled(filter_on, tab.location());
-        let paste_ok = (in_folder || in_shell) && rf_win::clipboard::can_paste();
+        let paste_ok = ((in_folder && !in_adb) || in_shell) && rf_win::clipboard::can_paste();
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
         // (Windows' own pictures in the Explorer look, and in the other one when asked for: issue 382)
@@ -6424,10 +6437,10 @@ impl Workspace {
                 }
                 "new" => on("new").then(|| {
                     let label = if windows_theme { crate::i18n::tx("Yeni", "New") } else { crate::i18n::t("Yeni") };
-                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
+                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder && !in_adb, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
                 }),
                 "newfolder" => extra("newfolder").then(|| {
-                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
+                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder && !in_adb, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
                 }),
                 "cut" => on("cut").then(|| {
                     cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", writable_sel, look("cut"), cx, |this, w, cx| {
@@ -6436,7 +6449,7 @@ impl Workspace {
                     .into_any_element()
                 }),
                 "copy" => on("copy").then(|| {
-                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", has_sel, look("copy"), cx, |this, w, cx| {
+                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", writable_sel, look("copy"), cx, |this, w, cx| {
                         this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Copy, w, cx))
                     })
                     .into_any_element()
@@ -6450,20 +6463,20 @@ impl Workspace {
                     cmd("cb-delete", L::Trash, "Sil  (Del)", writable_sel, look("delete"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.delete_selected(false, w, cx))).into_any_element()
                 }),
                 "props" => on("props").then(|| {
-                    cmd("cb-props", L::Wrench, "Özellikler  (Alt+Enter)", in_folder, look("props"), cx, |this, _, cx| {
+                    cmd("cb-props", L::Wrench, "Özellikler  (Alt+Enter)", in_folder && !in_adb, look("props"), cx, |this, _, cx| {
                         this.with_tab(cx, |v, cx| if v.selection_paths().is_empty() { v.folder_properties(cx) } else { v.properties(cx) })
                     })
                     .into_any_element()
                 }),
                 "edit" => extra("edit").then(|| {
-                    cmd("cb-edit", L::FilePen, "Metin düzenleyicide düzenle  (F4)", has_sel, look("edit"), cx, |_, w, cx| w.dispatch_action(Box::new(EditFiles), cx)).into_any_element()
+                    cmd("cb-edit", L::FilePen, "Metin düzenleyicide düzenle  (F4)", writable_sel, look("edit"), cx, |_, w, cx| w.dispatch_action(Box::new(EditFiles), cx)).into_any_element()
                 }),
                 "terminal" => extra("terminal").then(|| {
-                    cmd("cb-terminal", L::SquareTerminal, "Terminalde aç  (Ctrl+Shift+`)", in_folder, look("terminal"), cx, |_, w, cx| w.dispatch_action(Box::new(OpenTerminal), cx)).into_any_element()
+                    cmd("cb-terminal", L::SquareTerminal, "Terminalde aç  (Ctrl+Shift+`)", in_folder && !in_adb, look("terminal"), cx, |_, w, cx| w.dispatch_action(Box::new(OpenTerminal), cx)).into_any_element()
                 }),
                 // (off unless asked for: a discussion of 2026-11-30)
                 "terminaladmin" => extra("terminaladmin").then(|| {
-                    cmd("cb-terminaladmin", L::ShieldCheck, "Terminalde yönetici olarak aç", in_folder, look("terminaladmin"), cx, |_, w, cx| {
+                    cmd("cb-terminaladmin", L::ShieldCheck, "Terminalde yönetici olarak aç", in_folder && !in_adb, look("terminaladmin"), cx, |_, w, cx| {
                         w.dispatch_action(Box::new(OpenTerminalAdmin), cx)
                     })
                     .into_any_element()
@@ -9015,6 +9028,10 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    if rf_win::adb::is_adb(&dest) {
+        crate::shell_view::adb_read_only_notice(cx);
+        return;
+    }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
     // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
     if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
@@ -9062,7 +9079,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     if allowed & gpui_windows::dnd_hint::MOVE != 0 {
         items.push(item(t!("Buraya taşı"), L::Scissors, (false, true, false)));
     }
-    if allowed & gpui_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
+    if allowed & gpui_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_remote(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
     items.push(fluent_menu::Item::Separator);
@@ -9110,7 +9127,7 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
 fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
-    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
+    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_windows::dnd_hint::allowed()) && !rf_win::ftp::is_remote(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
             cx.update(after);
@@ -9430,6 +9447,22 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]
 /// The address bar's crumbs: one per folder of `path`, named as Explorer names them, or with `real` as on the disk (issue 442).
 fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
+    // An `adb://` address has forward slashes (`Path::components` would split `adb:` as a drive-like name).
+    if let Some(adb) = path.to_str().and_then(rf_core::adb::AdbTarget::parse) {
+        return match adb {
+            rf_core::adb::AdbTarget::Devices => vec![("ADB".to_string(), Location::Path(PathBuf::from("adb://")))],
+            rf_core::adb::AdbTarget::Path { serial, path: inner } => {
+                let mut out = vec![(serial.clone(), Location::Path(PathBuf::from(format!("adb://{serial}/"))))];
+                let mut acc = format!("adb://{serial}");
+                for seg in inner.split('/').filter(|x| !x.is_empty()) {
+                    acc.push('/');
+                    acc.push_str(seg);
+                    out.push((seg.to_string(), Location::Path(PathBuf::from(&acc))));
+                }
+                out
+            }
+        };
+    }
     // A server without a share (`\\synology`) is no UNC prefix to Rust: its parts are a root and a name, and rebuilt from them
     // the crumb led to `\synology`, which a pin then kept (discussion 737). It is one crumb, the server itself.
     if let Some(server) = rf_win::network::server_root(path) {
@@ -10267,6 +10300,7 @@ impl Render for Workspace {
         if cx.global::<crate::settings::Settings>().space_quicklook
             && window.is_window_active()
             && let Some((path, _)) = self.active_tab().read(cx).preview_target()
+            && !rf_win::ftp::is_remote(&path)
         {
             crate::quicklook::selection_is(&path);
         }
@@ -10281,7 +10315,9 @@ impl Render for Workspace {
         // Hızlı Bakış penceresi uygulamadan açıldıysa odaktaki öğeyi izler (oklar burada çalışır)
         let look_open = crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed);
         if look_open && window.is_window_active() {
-            if let Some((path, e)) = self.active_tab().read(cx).preview_target() {
+            if let Some((path, e)) = self.active_tab().read(cx).preview_target()
+                && !rf_win::ftp::is_remote(&path)
+            {
                 let mut last = LOOK_FOLLOWED.lock().unwrap();
                 if last.as_ref() != Some(&path) {
                     *last = Some(path.clone());
@@ -10532,12 +10568,14 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &EditFiles, _, cx| {
                 let paths = this.active_tab().read(cx).selection_paths();
-                if !paths.is_empty() {
+                if paths.iter().any(|p| rf_win::adb::is_adb(p)) {
+                    crate::shell_view::adb_read_only_notice(cx);
+                } else if !paths.is_empty() {
                     edit_in_text_editor(paths, cx.global::<crate::settings::Settings>().text_editor_path.clone());
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenInIde, _, cx| {
-                if let Some(dir) = this.active_tab().read(cx).location().path().map(Path::to_path_buf) {
+                if let Some(dir) = this.active_tab().read(cx).location().path().filter(|p| !rf_win::ftp::is_remote(p)).map(Path::to_path_buf) {
                     let ide = cx.global::<crate::settings::Settings>().ide_path.clone();
                     open_in_ide(dir, ide);
                 }
@@ -10923,6 +10961,15 @@ mod tests {
         assert_eq!(s, vec![("synology".to_string(), Location::Path(PathBuf::from(r"\\synology")))]);
         let share = breadcrumbs(Path::new(r"\\synology\series\a"), false);
         assert_eq!(share.last().map(|c| &c.1), Some(&Location::Path(PathBuf::from(r"\\synology\series\a"))));
+        let adb = breadcrumbs(Path::new("adb://SER1/sdcard/DCIM"), false);
+        assert_eq!(
+            adb,
+            vec![
+                ("SER1".to_string(), Location::Path(PathBuf::from("adb://SER1/"))),
+                ("sdcard".to_string(), Location::Path(PathBuf::from("adb://SER1/sdcard"))),
+                ("DCIM".to_string(), Location::Path(PathBuf::from("adb://SER1/sdcard/DCIM"))),
+            ]
+        );
     }
 
     /// Issue 1800: an FTP folder's crumbs keep its address. Built from the path's parts, `ftp://u:pw@host/enpub` came out as
@@ -10970,6 +11017,7 @@ mod tests {
         assert_eq!(tab_terminal_dir(&Location::Path(dir.clone())), Some(dir));
         assert!(tab_terminal_dir(&Location::Path(PathBuf::from(r"C:\Downloads\photos.zip\2024"))).is_none());
         assert!(tab_terminal_dir(&Location::Path(PathBuf::from("ftp://example.com/pub"))).is_none());
+        assert!(tab_terminal_dir(&Location::Path(PathBuf::from("adb://SER1/sdcard"))).is_none());
     }
 
     #[test]

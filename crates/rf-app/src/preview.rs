@@ -174,6 +174,8 @@ fn category_for_ts(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -
 fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -> bool {
     !e.is_dir()
         && !e.is_cloud_placeholder()
+        // (a file on a server or a phone over ADB: the player reads files on this PC's disks, issue 1677)
+        && !rf_win::ftp::is_remote(path)
         && matches!(category_for_ts(path, e, ts_video), Category::Video | Category::Audio)
         && rf_win::preview_host::is_playable(path)
 }
@@ -322,7 +324,7 @@ impl Preview {
     fn render_large(&mut self, path: PathBuf, e: Entry, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_window(window);
         let cat = self.effective_category(&path, &e);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = preview_parent_dir(&path);
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
         let text = self.text.as_ref().filter(|(tp, _)| *tp == path).map(|(_, t)| t.clone());
@@ -537,6 +539,9 @@ impl Preview {
     /// WHY (rustyfiles Discord, 2026-11-24: "MP3 & MP4 files inside archives" showed in DirectLook and not in the pane): a Windows
     /// preview handler and our player were both handed the path inside the archive, which no program can open.
     fn real_of(&self, path: &Path) -> Option<PathBuf> {
+        if rf_win::ftp::is_remote(path) {
+            return None;
+        }
         if !self.in_archive {
             return Some(path.to_path_buf());
         }
@@ -917,7 +922,7 @@ impl Preview {
     fn property_rows(&self, path: &Path, e: &Entry, cx: &App) -> Vec<(&'static str, String)> {
         // (on request and not asked for yet: no size line, the button below asks for it)
         let waits = cx.global::<crate::settings::Settings>().preview_folder_size_on_request && self.folder_size.as_ref().is_none_or(|(fp, _)| fp != path);
-        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !waits {
+        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !rf_win::ftp::is_remote(path) && !waits {
             let on_disk = cx.global::<crate::settings::Settings>().folder_size_on_disk;
             Some(match &self.folder_size {
                 Some((fp, Some(fs))) if fp == path => {
@@ -975,11 +980,12 @@ impl Preview {
         self.fetching = false;
         self.play_wait = None;
         // by the path alone (no disk access on the UI thread): a parent named like an archive
-        let in_archive = self.target.as_ref().is_some_and(|(path, _)| path.ancestors().skip(1).any(|a| a.as_os_str().len() > 3 && crate::archive_view::is_browsable(a)));
+        let remote = self.target.as_ref().is_some_and(|(path, _)| rf_win::ftp::is_remote(path));
+        let in_archive = !remote && self.target.as_ref().is_some_and(|(path, _)| path.ancestors().skip(1).any(|a| a.as_os_str().len() > 3 && crate::archive_view::is_browsable(a)));
         self.in_archive = in_archive;
         if let Some((path, e)) = &self.target {
             let p = path.clone();
-            let work: Option<Task<Option<Extra>>> = if e.is_dir() || e.is_cloud_placeholder() {
+            let work: Option<Task<Option<Extra>>> = if e.is_dir() || e.is_cloud_placeholder() || remote {
                 None
             } else if crate::archive_view::is_browsable(path) {
                 Some(cx.background_spawn(async move {
@@ -1017,7 +1023,7 @@ impl Preview {
         }
         if let Some((path, e)) = &self.target {
             // (an item inside an archive: from its copy, in `copy_arrived`)
-            if is_rich(e) && !e.is_dir() && !e.is_cloud_placeholder() && !in_archive {
+            if is_rich(e) && !e.is_dir() && !e.is_cloud_placeholder() && !in_archive && !remote {
                 let p = path.clone();
                 let p2 = path.clone();
                 let work = cx.background_spawn(async move { rf_win::props::media_props(&p2) });
@@ -1038,7 +1044,7 @@ impl Preview {
             // a folder inside an archive has no size on disk to walk; with "on request" set, it waits for the pane's button
             // (discussion 1127: a big folder or a share was walked just by being selected)
             let on_request = cx.global::<crate::settings::Settings>().preview_folder_size_on_request;
-            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !on_request {
+            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !rf_win::ftp::is_remote(path) && !on_request {
                 self.start_folder_size(path.clone(), cx);
             }
         }
@@ -1056,7 +1062,7 @@ impl Preview {
             }
         }
         if let Some((path, e)) = &self.target {
-            if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+            if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && !remote && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let read = cx.background_spawn(async move {
@@ -1075,7 +1081,7 @@ impl Preview {
                         cx.notify();
                     });
                 }));
-            } else if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+            } else if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && !remote && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let md = is_markdown(e);
@@ -1140,13 +1146,35 @@ fn media_value_is_machine_graph(value: &str) -> bool {
         && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(value).is_ok()
 }
 
+/// Parent folder of `path` for the preview pane's Location row and icon lookups.
+/// Windows `Path::parent()` turns `adb://SER` into `"adb:"` (stripping `//`); keep valid `adb://` URLs intact (issue 1677).
+pub(super) fn preview_parent_dir(path: &Path) -> PathBuf {
+    if rf_win::adb::is_adb(path) {
+        let cleaned = path.to_string_lossy().replace('\\', "/");
+        let trimmed = cleaned.trim_end_matches('/');
+        if let Some((head, _)) = trimmed.rsplit_once('/') {
+            let head = head.trim_end_matches('/');
+            if head.eq_ignore_ascii_case("adb:") {
+                return PathBuf::from("adb://");
+            }
+            // Device root child (`adb://SER/sdcard` -> `adb://SER/`)
+            if head.len() > 6 && !head[6..].contains('/') {
+                return PathBuf::from(format!("{head}/"));
+            }
+            return PathBuf::from(head);
+        }
+        return PathBuf::from("adb://");
+    }
+    path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
 pub(crate) fn item_property_rows(
     path: &Path,
     e: &Entry,
     folder_size: Option<String>,
     media: &[(&'static str, String)],
 ) -> Vec<(&'static str, String)> {
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let dir = preview_parent_dir(path);
     let mut rows: Vec<(&'static str, String)> = vec![(t!("Tür"), icons::type_label(e).to_string())];
     if e.is_dir() && !crate::archive_view::is_browsable_path(path) {
         if let Some(size) = folder_size {
@@ -1351,7 +1379,7 @@ impl Preview {
             return self.render_wide(path, e, size, window, cx);
         }
         let cat = self.effective_category(&path, &e);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = preview_parent_dir(&path);
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
         let playable = !handler && self.playable(&path, &e);
@@ -1484,7 +1512,7 @@ impl Preview {
         let hash_section: Option<AnyElement> = if e.is_dir() {
             // a folder's size on request (discussion 1127): the button until it is asked for
             let asked = self.folder_size.as_ref().is_some_and(|(fp, _)| *fp == path);
-            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path)).then(|| {
+            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path) && !rf_win::ftp::is_remote(&path)).then(|| {
                 let path2 = path.clone();
                 div()
                     .id("folder-size-btn")
@@ -1499,8 +1527,8 @@ impl Preview {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_folder_size(path2.clone(), cx)))
                     .into_any_element()
             })
-        } else if rf_win::sftp::is_sftp(&path) {
-            // (no hashes for a file on an SFTP server: hashing reads the file, which is on the server, issue 1379)
+        } else if rf_win::sftp::is_sftp(&path) || rf_win::adb::is_adb(&path) {
+            // (no hashes for a file on an SFTP server or ADB device: hashing reads the file, which is not local, issues 1379, 1677)
             None
         } else {
             let path2 = path.clone();
@@ -1896,5 +1924,22 @@ mod tests {
         let ts_vid = (stream_path.to_path_buf(), true);
         assert_eq!(super::category_for_ts(stream_path, &stream, Some(&ts_vid)), super::Category::Video);
         assert!(super::is_playable_entry(stream_path, &stream, Some(&ts_vid)));
+    }
+
+    #[test]
+    fn adb_preview_parent_dir_keeps_valid_adb_url_and_device_location() {
+        use std::path::PathBuf;
+        assert_eq!(super::preview_parent_dir(Path::new("adb://29f1c4d5")), PathBuf::from("adb://"));
+        assert_eq!(super::preview_parent_dir(&Path::new("adb://").join("29f1c4d5")), PathBuf::from("adb://"));
+        assert_eq!(super::preview_parent_dir(Path::new("adb://29f1c4d5/sdcard")), PathBuf::from("adb://29f1c4d5/"));
+        assert_eq!(
+            super::preview_parent_dir(&Path::new("adb://29f1c4d5/sdcard/Download").join("doc.pdf")),
+            PathBuf::from("adb://29f1c4d5/sdcard/Download")
+        );
+
+        let dev = Entry::new("29f1c4d5", EntryKind::Dir, 0, 0, 0, rf_core::attrs::DIRECTORY);
+        let rows = item_property_rows(&Path::new("adb://").join("29f1c4d5"), &dev, None, &[]);
+        assert!(rows.iter().any(|(_, v)| v == "adb://"), "device Location must be adb://, got {rows:?}");
+        assert!(!rows.iter().any(|(_, v)| v == "adb:"), "must not strip // into adb:");
     }
 }

@@ -3466,5 +3466,18 @@ pub const EN: &[(&str, &str)] = &[
     ("Önizlemeye dön", "Back to the preview"),
     ("İki dosyanın farkını önizlemede göster", "Show the diff of two selected files in the preview"),
     ("İki dosya seçiliyken önizleme bölmesi, birinin önizlemesi yerine aralarındaki farkı gösterir", "While two files are selected, the preview pane shows their diff instead of one file's preview"),
+    // ADB (issue 1677): English in both places, the Turkish is for the maintainer
+    ("Browse Android devices over ADB (adb://)", "Browse Android devices over ADB (adb://)"),
+    ("Lists and opens files on Android devices through the local ADB server (127.0.0.1:5037) at adb://. While off, rustyfiles never connects to ADB or starts adb.", "Lists and opens files on Android devices through the local ADB server (127.0.0.1:5037) at adb://. While off, rustyfiles never connects to ADB or starts adb."),
+    ("Automatic: adb on PATH (started only when needed)", "Automatic: adb on PATH (started only when needed)"),
+    ("Select ADB program", "Select ADB program"),
+    ("ADB program", "ADB program"),
+    ("ADB browsing is off. Turn it on in Settings › Advanced › Developer tools.", "ADB browsing is off. Turn it on in Settings › Advanced › Developer tools."),
+    ("Could not connect to the ADB server on 127.0.0.1:5037, and adb was not found. Start adb or choose adb.exe in Settings › Advanced › Developer tools.", "Could not connect to the ADB server on 127.0.0.1:5037, and adb was not found. Start adb or choose adb.exe in Settings › Advanced › Developer tools."),
+    ("Allow USB debugging on the Android device ({serial} is unauthorized)", "Allow USB debugging on the Android device ({serial} is unauthorized)"),
+    ("invalid ADB address", "invalid ADB address"),
+    ("This ADB folder is read-only for now", "This ADB folder is read-only for now"),
+    ("Copying and changing files over ADB come in a later version.", "Copying and changing files over ADB come in a later version."),
+    ("Properties are not shown for items on an ADB device yet.", "Properties are not shown for items on an ADB device yet."),
 ];
 
