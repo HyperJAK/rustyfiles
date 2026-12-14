@@ -3,6 +3,7 @@
 
 use windows::Win32::Foundation::{HANDLE, HWND, POINT};
 use windows::core::w;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
@@ -302,8 +303,18 @@ pub fn publish_overlay_host(hwnd: isize, glass: [f32; 4], primary: bool) -> bool
 /// that the consumer has no active request. Widths are bounded to keep an
 /// accidental or hostile property value from expanding the dock without limit.
 pub fn overlay_request_width(hwnd: isize) -> u16 {
-    let value = unsafe { GetPropW(hwnd_of(hwnd), w!("RustyFiles.Dock.OverlayRequestWidth")) };
-    if value.0.is_null() {
+    let h = hwnd_of(hwnd);
+    let value = unsafe { GetPropW(h, w!("RustyFiles.Dock.OverlayRequestWidth")) };
+    let heartbeat = unsafe { GetPropW(h, w!("RustyFiles.Dock.OverlayRequestHeartbeat")) };
+    if value.0.is_null() || heartbeat.0.is_null() {
+        return 0;
+    }
+    let last = (heartbeat.0 as usize).saturating_sub(1) as u64;
+    if unsafe { GetTickCount64() }.saturating_sub(last) > 5_000 {
+        unsafe {
+            let _ = RemovePropW(h, w!("RustyFiles.Dock.OverlayRequestWidth"));
+            let _ = RemovePropW(h, w!("RustyFiles.Dock.OverlayRequestHeartbeat"));
+        }
         return 0;
     }
     ((value.0 as usize).saturating_sub(1).min(512)) as u16
@@ -368,6 +379,7 @@ pub fn clear_overlay_host(hwnd: isize) {
     unsafe {
         for name in [
             w!("RustyFiles.Dock.OverlayRequestWidth"),
+            w!("RustyFiles.Dock.OverlayRequestHeartbeat"),
             w!("RustyFiles.Dock.OverlayHostVersion"),
             w!("RustyFiles.Dock.RightIsland"),
             w!("RustyFiles.Dock.Primary"),
