@@ -2204,6 +2204,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::Square,
+        t!("Çift bölmede etkin bölmenin çerçevesi"),
+        Some(t!("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir")),
+        sw("dual-outline", p, s.dual_pane_outline, |s, v| s.dual_pane_outline = v),
+    ));
+    v.push(card(
+        p,
         L::SquareSplitHorizontal,
         t!("Çift bölme yönü"),
         None,

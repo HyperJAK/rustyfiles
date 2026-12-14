@@ -1418,6 +1418,9 @@ pub struct Settings {
     /// The share of the tab the first pane takes (the left one, or the upper one when stacked): the divider between the two panes is
     /// dragged (issue 284: "I kept trying to drag the middle divider, but I cannot"). 0.5 is the middle.
     pub dual_pane_split: f32,
+    /// In dual pane the active pane has a frame in the accent colour and a faint glow of it, as in Arke (issue 2629); off: only the
+    /// thin accent line along its top edge tells it.
+    pub dual_pane_outline: bool,
     pub menu: MenuPrefs,
     /// The conversion dialogs' kept rows, by family and format ("picture:JPEG"): see `convert_defaults`.
     pub convert_defaults: std::collections::BTreeMap<String, Vec<usize>>,
@@ -2397,6 +2400,7 @@ impl Default for Settings {
             dual_pane_paths: true,
             dual_pane_tab_titles: false,
             dual_pane_split: 0.5,
+            dual_pane_outline: false,
             menu: MenuPrefs::default(),
             convert_defaults: Default::default(),
             smooth_scroll: true,

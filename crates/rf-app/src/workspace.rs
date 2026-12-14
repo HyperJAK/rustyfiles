@@ -10304,6 +10304,7 @@ impl Render for Workspace {
                 // (a share the file holds that is no number, or out of range, is the middle)
                 let split = Some(cx.global::<crate::settings::Settings>().dual_pane_split).filter(|s| s.is_finite()).map_or(0.5, |s| s.clamp(SPLIT_MIN, SPLIT_MAX));
                 let show_paths = cx.global::<crate::settings::Settings>().dual_pane_paths;
+                let outline = cx.global::<crate::settings::Settings>().dual_pane_outline;
                 let pane = |view: Entity<FolderView>, is_right: bool, active: bool, cx: &mut Context<Self>| {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
@@ -10387,8 +10388,13 @@ impl Render for Workspace {
                         }))
                         .when_some(path_strip, |d, strip| d.flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(view.clone())))
                         .when(!show_paths, |d| d.child(view.clone()))
-                        .when(active, |d| {
+                        .when(active && !outline, |d| {
                             d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(p.accent))
+                        })
+                        // Settings › "frame the active pane" (issue 2629: a frame and a light glow, as Arke draws its active pane, are
+                        // easier to see than the thin line on top): laid over the pane, it takes no clicks
+                        .when(active && outline, |d| {
+                            d.child(div().absolute().inset_0().border_2().border_color(p.accent.opacity(0.85)).bg(p.accent.opacity(0.035)))
                         })
                 };
                 let left = pane(tab_state.left.clone(), false, !tab_state.right_active, cx);

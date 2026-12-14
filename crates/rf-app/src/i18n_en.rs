@@ -3561,5 +3561,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
     // A Save dialog in a folder the user may not write in (issue 1422)
     ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
+    ("Çift bölmede etkin bölmenin çerçevesi", "Frame the active pane in dual pane"),
+    ("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir", "The active pane gets a frame in the accent colour and a light glow; off, only the thin line along its top shows it"),
 ];
 
