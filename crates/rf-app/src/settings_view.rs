@@ -4535,6 +4535,41 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Üst klasörlerin sütunları solda gösterilmez")),
             sw("columns-start-at-folder", p, s.columns_start_at_folder, |s, v| s.columns_start_at_folder = v),
         ),
+        // the List's icons and the space between its rows (issue 1685)
+        card(
+            p,
+            L::List,
+            t!("Liste: simge boyutu"),
+            None,
+            dropdown(
+                "list-icon-size",
+                p,
+                s.list_icon_size.min(crate::settings::LIST_ICON_SIZES.len() as u8 - 1),
+                crate::settings::LIST_ICON_SIZES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { format!("{} px ({})", *px as u32, t!("varsayılan")) } else { format!("{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.list_icon_size = v,
+            ),
+        ),
+        card(
+            p,
+            L::List,
+            t!("Liste: satır aralığı"),
+            None,
+            dropdown(
+                "list-row-spacing",
+                p,
+                s.list_row_spacing.min(crate::settings::LIST_ROW_SPACING.len() as u8 - 1),
+                crate::settings::LIST_ROW_SPACING
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { t!("Yok").to_string() } else { format!("+{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.list_row_spacing = v,
+            ),
+        ),
         section(p, t!("Ayrıntılar görünümü")),
     ];
     let c = s.columns.clone();

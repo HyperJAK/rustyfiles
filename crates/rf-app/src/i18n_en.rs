@@ -3463,5 +3463,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yeni sekmede açılan bir klasör başka bir sekmede açıksa yeni sekme açılmaz, o sekmeye geçilir", "A folder opened in a new tab goes to the tab that already shows it instead of opening another"),
     ("Ctrl+Shift+harf o sürücüyü açar", "Ctrl+Shift+letter opens that drive"),
     ("Ctrl+Shift+D, D: sürücüsünü açar. Sürücü varsa aynı tuşlardaki komutun yerine geçer", "Ctrl+Shift+D opens drive D:. Where the drive exists, it takes the place of the command on the same keys"),
+    ("Liste: simge boyutu", "List: icon size"),
+    ("Liste: satır aralığı", "List: row spacing"),
 ];
 

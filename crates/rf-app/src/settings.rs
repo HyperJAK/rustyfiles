@@ -1334,6 +1334,10 @@ pub struct Settings {
     pub drive_shortcuts: bool,
     /// The size of the Recycle Bin's rows and pictures, a step of `recycle_view::BIN_SIZES` (issue 192). 0, the size it always had.
     pub recycle_row_size: u8,
+    /// The List layout's icon size, a step of `LIST_ICON_SIZES` (issue 1685). 0, the 20 px it always had.
+    pub list_icon_size: u8,
+    /// Space added between the List layout's rows, a step of `LIST_ROW_SPACING` (issue 1685). 0, none: the rows as they were.
+    pub list_row_spacing: u8,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
     /// suggestion, 2026-11-18). Duplicating a tab keeps its folder either way.
     pub new_tab_opens: NewTabOpens,
@@ -2297,6 +2301,8 @@ impl Default for Settings {
             reuse_open_tab: false,
             drive_shortcuts: false,
             recycle_row_size: 0,
+            list_icon_size: 0,
+            list_row_spacing: 0,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,
@@ -2838,6 +2844,23 @@ pub fn compact_items() -> bool {
     COMPACT_ITEMS.load(Ordering::Relaxed)
 }
 
+/// The List layout's icon sizes in px (Settings › "List: icon size", issue 1685); the first is the one it always had.
+pub const LIST_ICON_SIZES: [f32; 4] = [20., 24., 32., 48.];
+/// The space added between the List layout's rows in px (Settings › "List: row spacing", issue 1685).
+pub const LIST_ROW_SPACING: [f32; 3] = [0., 4., 8.];
+static LIST_ICON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static LIST_SPACING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The List layout's icon size, read where there is no `App` at hand like `compact_items`.
+pub fn list_icon_px() -> f32 {
+    LIST_ICON_SIZES[(LIST_ICON.load(Ordering::Relaxed) as usize).min(LIST_ICON_SIZES.len() - 1)]
+}
+
+/// The space added between the List layout's rows.
+pub fn list_row_extra() -> f32 {
+    LIST_ROW_SPACING[(LIST_SPACING.load(Ordering::Relaxed) as usize).min(LIST_ROW_SPACING.len() - 1)]
+}
+
 pub fn windows_file_explorer_theme() -> bool {
     WINDOWS_FILE_EXPLORER_THEME.load(Ordering::Relaxed)
 }
@@ -3229,6 +3252,8 @@ impl Settings {
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
+        LIST_ICON.store(self.list_icon_size, Ordering::Relaxed);
+        LIST_SPACING.store(self.list_row_spacing, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);

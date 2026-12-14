@@ -5071,14 +5071,14 @@ impl FolderView {
             )),
             GridStyle::Cards => px(CARD_ROW_H),
             // (Settings › Compact spacing: lower lines, as Details' rows are; it did not touch the List, a Discord report)
-            GridStyle::List => px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW }),
+            GridStyle::List => px(list_row_h(crate::settings::compact_items(), crate::settings::list_icon_px(), crate::settings::list_row_extra())),
         }
     }
     fn grid_thumb_px(&self) -> u32 {
         match self.grid_style {
             GridStyle::Tiles => GRID_SIZES[self.grid_size as usize].2,
             GridStyle::Cards => 96,
-            GridStyle::List => 32,
+            GridStyle::List => (crate::settings::list_icon_px() as u32).max(32),
             // (a picture's own thumbnail is asked for at its row's size, `photo_cell`; this is for the tiles of the others)
             GridStyle::Photos => GRID_SIZES[0].2,
         }
@@ -5285,9 +5285,9 @@ impl FolderView {
             p: Palette::for_window(window),
             tile_w: px(LIST_COL_MIN),
             row_h,
-            thumb_px: picture_px(self.grid_thumb_px(), px(20.), window.scale_factor()),
+            thumb_px: picture_px(self.grid_thumb_px(), px(crate::settings::list_icon_px()), window.scale_factor()),
             style: GridStyle::List,
-            visual_px: px(20.),
+            visual_px: px(crate::settings::list_icon_px()),
             ext,
             renamed: self.renamed.clone(),
             hover: Palette::for_window(window).hover,
@@ -5594,7 +5594,7 @@ impl FolderView {
         let visual_px = match style {
             GridStyle::Tiles | GridStyle::Photos => px(thumb_px as f32 * TILE_VISUAL),
             GridStyle::Cards => px(60.),
-            GridStyle::List => px(20.),
+            GridStyle::List => px(crate::settings::list_icon_px()),
         };
         // the picture is asked for at the screen's pixels: at 150 % and more the tile shows more pixels than the size step's own,
         // and a folder (Windows' own picture of it) came out blurred (issue 253)
@@ -11389,7 +11389,8 @@ const LIST_MEASURE_MOST: usize = 4000;
 /// What a List cell adds to its name: with "Show checkboxes when selecting items" on, the checkbox (16) and its gap (8) stand ahead
 /// of the icon, so a width measured without them cut every name by about three letters (issue 797).
 fn list_chrome(cx: &App) -> f32 {
-    LIST_CELL_CHROME + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
+    // (and a larger icon, issue 1685)
+    LIST_CELL_CHROME + (crate::settings::list_icon_px() - 20.) + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
 }
 /// The List's item widths at the Size slider's stops (the second, 240, is the width it always had); the stop after the last is "as
 /// wide as the longest name" (issue 797).
@@ -11495,6 +11496,13 @@ const COMPACT_TILE_SAVE: f32 = 12.;
 /// A line of the List layout, and the same with compact spacing (8 px less, as a Details row of the middle size).
 const LIST_ROW: f32 = 32.;
 const LIST_ROW_COMPACT: f32 = 26.;
+
+/// The height of a row of the List: its usual height (or the compact one), more by as much as a larger icon is (Settings › "List:
+/// icon size") and by the extra space between the rows (Settings › "List: row spacing"). Issue 1685: "Can list mode add options to
+/// adjust icon size and row spacing?"
+fn list_row_h(compact: bool, icon: f32, extra: f32) -> f32 {
+    (if compact { LIST_ROW_COMPACT } else { LIST_ROW }) + (icon - 20.).max(0.) + extra
+}
 const DEFAULT_ROW_SIZE: u8 = 1;
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
@@ -12470,6 +12478,18 @@ mod marquee_tests {
         assert!(marquee_scroll_speed(200.) > marquee_scroll_speed(30.));
         assert_eq!(marquee_scroll_speed(1.), 240.);
         assert_eq!(marquee_scroll_speed(-5000.), -3000.);
+    }
+}
+
+#[cfg(test)]
+mod list_row_tests {
+    #[test]
+    fn the_list_rows_grow_with_the_icon_and_the_spacing_and_are_as_before_without_them() {
+        use super::{LIST_ROW, LIST_ROW_COMPACT, list_row_h};
+        assert_eq!(list_row_h(false, 20., 0.), LIST_ROW);
+        assert_eq!(list_row_h(true, 20., 0.), LIST_ROW_COMPACT);
+        assert_eq!(list_row_h(false, 32., 0.), LIST_ROW + 12.);
+        assert_eq!(list_row_h(false, 20., 8.), LIST_ROW + 8.);
     }
 }
 
