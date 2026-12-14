@@ -1767,6 +1767,9 @@ pub struct Settings {
     /// way back to the shell's thumbnails should a camera's files come out wrong).
     #[serde(skip_serializing_if = "is_true")]
     pub own_thumbnails: bool,
+    /// Every type with a registered thumbnail provider gets its thumbnail from the shell and Windows' own thumbnail cache, before
+    /// any of our readers and without our disk copies (issue 2725). Off by default: our readers are faster on a cold cache.
+    pub shell_thumbnails_first: bool,
     /// After extracting an archive into a new folder, that folder opens in a tab.
     pub open_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
@@ -2484,6 +2487,7 @@ impl Default for Settings {
             plain_drag: PlainDrag::Auto,
             spring_folders: false,
             own_thumbnails: true,
+            shell_thumbnails_first: false,
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
             search_index: true,
@@ -3246,6 +3250,7 @@ impl Settings {
             PlainDrag::Copy => 2,
         });
         rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
+        rf_win::thumbs::set_shell_first(self.shell_thumbnails_first);
         let wanted_dark = match self.theme {
             ThemePref::System => None,
             ThemePref::Light => Some(false),

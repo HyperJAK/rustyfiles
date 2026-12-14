@@ -3507,5 +3507,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bir klasörde Boşluk, kartın altında öğelerini de gösterir", "Space on a folder also lists its items under its card"),
     ("Klasör boş", "The folder is empty"),
     ("İlk öğeler gösteriliyor:", "Showing the first items:"),
+    // Windows' thumbnails first (issue 2725)
+    ("Sağlayıcısı olan türlerde Windows'un küçük resimlerini kullan", "Use Windows' thumbnails where a provider is installed"),
+    ("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)", "Every type with a thumbnail provider installed comes from Windows' own cache (PSD and SVG too)"),
 ];
 

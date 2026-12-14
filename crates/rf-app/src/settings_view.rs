@@ -4605,6 +4605,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(p, L::Image, t!("Küçük resimleri göster"), None, sw("thumbs", p, s.show_thumbnails, |s, v| s.show_thumbnails = v)));
     if s.show_thumbnails {
         v.push(card(p, L::List, t!("Liste düzeninde de küçük resim göster"), None, sw("thumbs-list", p, s.list_thumbnails, |s, v| s.list_thumbnails = v)));
+        // (issue 2725)
+        v.push(card(
+            p,
+            L::Image,
+            t!("Sağlayıcısı olan türlerde Windows'un küçük resimlerini kullan"),
+            Some(t!("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)")),
+            sw("thumbs-shell-first", p, s.shell_thumbnails_first, |s, v| s.shell_thumbnails_first = v),
+        ));
         // (issue 2542)
         v.push(card(
             p,
