@@ -288,7 +288,7 @@ pub fn publish_overlay_host(hwnd: isize, glass: [f32; 4], primary: bool) -> bool
     ];
     unsafe {
         for (name, value) in values {
-            if SetPropW(h, name, HANDLE(value as *mut std::ffi::c_void)).is_err() {
+            if SetPropW(h, name, Some(HANDLE(value as *mut std::ffi::c_void))).is_err() {
                 clear_overlay_host(hwnd);
                 return false;
             }
