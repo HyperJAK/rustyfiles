@@ -4919,13 +4919,6 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
-        L::Search,
-        t!("Yazarken alt klasörlerde de ara"),
-        Some(t!("Arama kutusuna yazmayı bıraktıktan kısa bir süre sonra alt klasörler de aranır; Enter'a basmak gerekmez.")),
-        sw("search-while-typing", p, s.search_while_typing, |s, v| s.search_while_typing = v),
-    ));
-    v.push(card(
-        p,
         L::Keyboard,
         t!("Backspace ile üst klasöre git"),
         Some(t!("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.")),

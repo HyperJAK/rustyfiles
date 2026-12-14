@@ -775,9 +775,6 @@ pub struct Workspace {
     tab_scrolled_to: Option<usize>,
     /// Wheel travel over the tab strip not yet worth a whole notch (Settings > "The wheel over the tabs switches them", issue 1776).
     tab_wheel_rest: f32,
-    /// Counts the letters typed in the search box: a pause's search (Settings > "Search subfolders while typing", issue 2372) runs only
-    /// for the last of them.
-    live_search_gen: u64,
     /// Whether the last frame drew the tabs in the column at the left (issue 1790): a change of it starts the other strip at
     /// the top of its own list.
     tabs_vertical: bool,
@@ -2051,21 +2048,7 @@ impl Workspace {
                 this.search_hist_sel = None;
                 let q = input.read(cx).value().to_string();
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
-                    tab.update(cx, |v, cx| v.set_query(q.clone(), cx));
-                }
-                this.live_search_gen = this.live_search_gen.wrapping_add(1);
-                if cx.global::<crate::settings::Settings>().search_while_typing {
-                    // (issue 2372: subfolders searched as the words are typed, without Enter; after a pause, so not for every letter)
-                    let generation = this.live_search_gen;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(LIVE_SEARCH_PAUSE).await;
-                        let _ = this.update_in(cx, |this, _, cx| {
-                            if this.live_search_gen == generation {
-                                this.run_live_search(q.trim().to_string(), cx);
-                            }
-                        });
-                    })
-                    .detach();
+                    tab.update(cx, |v, cx| v.set_query(q, cx));
                 }
             }
             // clicking elsewhere: the Omnibar shows the path again (the query stays as a chip)
@@ -2248,7 +2231,6 @@ impl Workspace {
             _sidebar_edge_task: None,
             tab_scrolled_to: None,
             tab_wheel_rest: 0.,
-            live_search_gen: 0,
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
@@ -4355,33 +4337,6 @@ impl Workspace {
         crate::settings::update(cx, |s| remember_search(&mut s.search_history, &q));
         self.active_tab().clone().update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
         self.focus_active(window, cx);
-    }
-
-    /// Settings > "Search subfolders while typing" (issue 2372: "enable searching subfiles without pressing Enter"): the words in the
-    /// search box, a pause after the last letter, searched as Enter would, in the same place, but the box keeps the keyboard and the
-    /// history of searches is left for Enter; a search shown already is replaced, so Back leaves it in one step.
-    fn run_live_search(&mut self, q: String, cx: &mut Context<Self>) {
-        if q.is_empty() || !self.search_mode {
-            return;
-        }
-        let root = if self.search_everywhere {
-            PathBuf::new()
-        } else {
-            match self.active_tab().read(cx).location() {
-                Location::Search { root, .. } => root.clone(),
-                l => match l.path() {
-                    Some(p) => p.to_path_buf(),
-                    // (Home, Settings and the like: Enter searches every indexed drive there, a letter does not)
-                    None => return,
-                },
-            }
-        };
-        let to = Location::Search { root, query: q };
-        // (already shown: Enter ran it meanwhile, or the box was given the words it already searched)
-        if *self.active_tab().read(cx).location() == to {
-            return;
-        }
-        self.active_tab().clone().update(cx, |v, cx| v.navigate_replacing_search(to, cx));
     }
 
     /// Under the empty search box: the searches run before (a click, or the arrows and Enter, run one again).
@@ -11805,10 +11760,6 @@ pub(crate) fn tab_index_for_number(num: usize, tab_count: usize, enabled: bool, 
         (ix < tab_count).then_some(ix)
     }
 }
-
-/// How long the search box waits after the last letter before it searches the subfolders (Settings > "Search subfolders while
-/// typing", issue 2372).
-const LIVE_SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The tab a turn of `notches` of the wheel over the tab strip moves to from `active` (issue 1776). The wheel turned towards the user
 /// (negative, as the toolkit reports it) goes on to the tabs on the right, away from the user back to the left; it stops at the first

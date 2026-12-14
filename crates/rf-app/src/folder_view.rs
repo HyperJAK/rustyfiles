@@ -2170,18 +2170,6 @@ impl FolderView {
         self.load(cx);
     }
 
-    /// [`navigate`](Self::navigate) for a search run again while its words are typed (issue 2372): a search shown now is replaced in the
-    /// history instead of stacked, so Back leaves the search in one step.
-    pub fn navigate_replacing_search(&mut self, to: Location, cx: &mut Context<Self>) {
-        if !matches!(self.location(), Location::Search { .. }) {
-            return self.navigate(to, cx);
-        }
-        self.remember_scroll();
-        self.history.replace(to);
-        self.filter.query.clear();
-        self.load(cx);
-    }
-
     pub fn back(&mut self, cx: &mut Context<Self>) {
         // in Settings a sub-page goes back to its category's cards first (the tab's history has one place for all of Settings)
         if *self.location() == Location::Settings && crate::settings_view::go_up(cx) {

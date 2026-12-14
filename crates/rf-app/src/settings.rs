@@ -1667,9 +1667,6 @@ pub struct Settings {
     /// searches"): the folder is filtered live by the letters and Enter searches its subfolders too, as the search box always does.
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
-    /// What is typed in the search box searches the subfolders too after a short pause, without Enter (issue 2372). Off by default:
-    /// typing filters the folder and Enter searches the subfolders.
-    pub search_while_typing: bool,
     pub double_click_up: bool,
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
@@ -2518,7 +2515,6 @@ impl Default for Settings {
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
-            search_while_typing: false,
             double_click_up: true,
             row_selection_box: true,
             select_previous_on_up: true,
