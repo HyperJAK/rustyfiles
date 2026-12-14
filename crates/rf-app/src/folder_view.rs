@@ -2438,6 +2438,8 @@ impl FolderView {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .when(dim, |d| d.opacity(0.6))
+                    // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                    .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                     .child(crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())))
                     .into_any_element(),
@@ -6024,6 +6026,8 @@ impl FolderView {
                 .line_height(px(self.name_line))
                 .text_center()
                 .when(dim, |d| d.opacity(0.6))
+                // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .children(rtl_grid_lines(&self.row_label(e, ext_display, renamed.as_ref()), tile_w - px(12.), window).into_iter().map(|line| {
                     div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(&line))
@@ -6039,6 +6043,8 @@ impl FolderView {
                 // cut at both ends by the tile ("ding Page HTML Tem"), which reads as a broken name
                 .text_ellipsis()
                 .when(dim, |d| d.opacity(0.6))
+                // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .child(crate::rtl::display_text(&self.row_label(e, ext_display, renamed.as_ref())))
                 .into_any_element(),
@@ -6144,7 +6150,7 @@ impl FolderView {
                         .min_w_0()
                         .gap(px(CARD_LINE_GAP))
                         // (with Explorer's measures the name is in the list's 12 px and not heavier, as Explorer's Content and Tiles views write it)
-                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
                         .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().line_height(px(CARD_FACT_LINE)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                 )
                 .children(mark),
@@ -6165,6 +6171,8 @@ impl FolderView {
                         .text_size(list_text)
                         .whitespace_nowrap()
                         .when(dim, |d| d.opacity(0.6))
+                        // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                        .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(stem)))
                         .when(!ext.is_empty(), |d| d.child(div().flex_shrink_0().child(ext.to_string())))
@@ -9245,6 +9253,8 @@ impl FolderView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .when(dim, |d| d.opacity(0.6))
+                        // (issue 2324: the theme's colour for this extension, `[extension_colors]` in theme.toml)
+                        .when_some(crate::themes::name_color(e.is_dir(), crate::icons::icon_ext(e)), |d, c| d.text_color(c))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(name.clone());
                     if arriving.iter().any(|n| n.eq_ignore_ascii_case(&e.name)) {
