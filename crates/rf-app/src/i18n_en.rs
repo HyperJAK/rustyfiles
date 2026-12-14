@@ -3456,5 +3456,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayda ekleniyor", "Staging"),
     ("Kayıttan çıkarılıyor", "Unstaging"),
     ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
+    // round 2, views (issues 1862 ...)
+    ("Sütun görünümü açılan klasörden başlar", "Column view starts at the opened folder"),
+    ("Üst klasörlerin sütunları solda gösterilmez", "The parent folders' columns are not shown on the left"),
 ];
 

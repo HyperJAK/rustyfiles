@@ -4512,6 +4512,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.default_group = crate::folder_view::GroupBy::ALL[v.min(9)].1.into(),
             ),
         ),
+        card(
+            p,
+            L::Columns3,
+            t!("Sütun görünümü açılan klasörden başlar"),
+            Some(t!("Üst klasörlerin sütunları solda gösterilmez")),
+            sw("columns-start-at-folder", p, s.columns_start_at_folder, |s, v| s.columns_start_at_folder = v),
+        ),
         section(p, t!("Ayrıntılar görünümü")),
     ];
     let c = s.columns.clone();

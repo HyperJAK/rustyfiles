@@ -2456,7 +2456,10 @@ impl FolderView {
         // (a place that is no folder, a tag or search results, is the current column alone: it was an empty view, issue 255)
         let cur = self.current_dir();
         // The ancestor columns, each highlighting the child on the current path.
-        let dirs = cur.as_deref().map(|c| column_ancestors(c, self.col_root.as_deref())).unwrap_or_default();
+        // (the opened folder as the first column, as in Finder, when Settings asks: issue 1862 "half the window is spent on folders
+        // I didn't ask for")
+        let parents = if cx.global::<crate::settings::Settings>().columns_start_at_folder { 0 } else { 2 };
+        let dirs = cur.as_deref().map(|c| column_ancestors(c, self.col_root.as_deref(), parents)).unwrap_or_default();
         let ancestors: Vec<(PathBuf, String)> = dirs
             .iter()
             .enumerate()
@@ -11197,11 +11200,11 @@ const COL_ANCESTORS_MOST: usize = 6;
 /// the columns were last drawn) stays while the list's folder is that folder or lies under it, so a click in any column leaves
 /// every column where it is and only the ones to its right change, as in Finder. With always two folders above the list's, a
 /// click in a column moved all of them over (issue 319). Anywhere else, and more than `COL_ANCESTORS_MOST` folders under the
-/// root, the two folders above the list's.
-fn column_ancestors(cur: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+/// root, the two folders above the list's (`parents`: none with Settings › "Column view starts at the opened folder", issue 1862).
+fn column_ancestors(cur: &Path, root: Option<&Path>, parents: usize) -> Vec<PathBuf> {
     // (the parent first)
     let chain: Vec<&Path> = cur.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()).collect();
-    let usual = chain.len().min(2);
+    let usual = chain.len().min(parents);
     let keep = match root {
         Some(r) if r == cur => 0,
         Some(r) => chain.iter().position(|p| *p == r).filter(|&i| i < COL_ANCESTORS_MOST).map_or(usual, |i| i + 1),
@@ -12461,7 +12464,7 @@ mod column_tests {
     use super::column_ancestors;
 
     fn dirs(cur: &str, root: Option<&str>) -> Vec<PathBuf> {
-        column_ancestors(Path::new(cur), root.map(Path::new))
+        column_ancestors(Path::new(cur), root.map(Path::new), 2)
     }
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -12510,6 +12513,14 @@ mod column_tests {
         assert_eq!(dirs("C:/a", None), paths(&["C:/"]));
         assert_eq!(dirs("C:/", None), paths(&[]));
         assert_eq!(dirs("C:/a/b/c/d", Some("D:/x")), paths(&["C:/a/b", "C:/a/b/c"]), "another place");
+    }
+
+    #[test]
+    fn starting_at_the_opened_folder_shows_no_parents_and_keeps_it_leftmost() {
+        let from = |cur: &str, root: Option<&str>| super::column_ancestors(Path::new(cur), root.map(Path::new), 0);
+        assert_eq!(from("C:/a/b/c", None), paths(&[]), "opened: the folder is the first column");
+        assert_eq!(from("C:/a/b/c/d", Some("C:/a/b/c")), paths(&["C:/a/b/c"]), "a click in it adds a column on the right");
+        assert_eq!(from("C:/a/b", Some("C:/a/b/c")), paths(&[]), "up past it starts again at the folder");
     }
 
     #[test]
