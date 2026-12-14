@@ -1118,9 +1118,9 @@ impl Render for RightIsland {
             if let Some((_, hwnd)) = super::host::island_window_on(mon, Kind::Right, cx) {
                 if let Some(glass) = super::host::current_glass_rect_on(mon, Kind::Right, cx) {
                     let rect = if vertical {
-                        [glass.left + pad, glass.top + pad, glass.right - pad, glass.top + pad + slot_length]
+                        [glass.left, glass.top + pad, glass.right, glass.top + pad + slot_length]
                     } else {
-                        [glass.left + pad, glass.top + pad, glass.left + pad + slot_length, glass.bottom - pad]
+                        [glass.left + pad, glass.top, glass.left + pad + slot_length, glass.bottom]
                     };
                     rf_win::dock::island::publish_overlay_slot(hwnd, rect);
                 }
