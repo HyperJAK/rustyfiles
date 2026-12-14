@@ -1263,6 +1263,10 @@ pub struct Settings {
     /// a download mark, because that way of opening it ends before the app looks. On: the file goes to the app through the shell,
     /// as "Open with" does, and Windows does not ask; Previous and Next stay inside that one picture.
     pub open_packaged_alone: bool,
+    /// With `open_packaged_alone` off: only a file Windows treats as coming from the Internet (a download mark, a share in the Internet
+    /// zone) goes to the app on its own, so Windows does not ask about it; the others still walk their folder (issue 2128). Off by
+    /// default.
+    pub open_marked_alone: bool,
     /// Closing the last window keeps rustyfiles in the notification area (Files' "leave app
     /// running in the background"): the next window opens instantly. On for a new install since 2026-12-10 (a folder opened from
     /// scratch took several times as long, and the speed tests people ran showed that start); a settings file keeps its own value.
@@ -1513,6 +1517,10 @@ pub struct Settings {
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
     /// the window until it is in front again or the pointer is over it (`rf_win::glass::set_freeze_when_behind`). Off by default.
     pub hg_freeze_behind: bool,
+    /// Keep rustyfiles' windows visible to screen capture, screen sharing and remote desktop tools: a glass that could only be drawn by
+    /// hiding its window from capture is not drawn, the window keeps its plain backdrop (`rf_win::glass::set_stay_in_capture`, issue
+    /// 2513). Off by default.
+    pub glass_stay_in_capture: bool,
     /// Pointer motion blur: fading copies of the pointer along its path while the mouse moves fast, on every screen and over every
     /// program, drawn by a helper process (`cursor_blur`; the design: notes/design/2026-12-13-imlec-bulanikligi.md). Off by default.
     pub cursor_blur: bool,
@@ -1774,6 +1782,9 @@ pub struct Settings {
     pub address_real_names: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
+    /// With `browse_archives`: an archive whose type the user gave to a program of their own in Windows (7-Zip, WinRAR) opens in that
+    /// program on a double click instead of like a folder (issue 1655). Off by default.
+    pub archives_follow_default_app: bool,
     /// Where an archive opened like a folder goes (Discord, 2026-11-20: "an option/toggle to make zips open separately from the
     /// normal window").
     pub archives_open_in: ArchiveOpen,
@@ -2321,6 +2332,7 @@ impl Default for Settings {
             accent_commandbar: false,
             open_rules: Vec::new(),
             open_packaged_alone: false,
+            open_marked_alone: false,
             run_in_background: true,
             hide_tray_icon: false,
             show_perf_info: false,
@@ -2427,6 +2439,7 @@ impl Default for Settings {
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
+            glass_stay_in_capture: false,
             cursor_blur: false,
             cursor_blur_opacity: rf_win::cursor_blur::Params::default().opacity,
             cursor_blur_length: rf_win::cursor_blur::Params::default().length,
@@ -2538,6 +2551,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            archives_follow_default_app: false,
             mount_disk_images: false,
             archive_thumbnails: false,
             quick_compress: QuickCompress::Zip,
@@ -3282,6 +3296,7 @@ impl Settings {
         crate::quick_search::set_file_search_options(self.show_hidden, self.quick_search_file_limit());
         rf_win::openrules::set(self.open_rules.clone());
         rf_win::openrules::set_open_alone(self.open_packaged_alone);
+        rf_win::openrules::set_open_marked_alone(self.open_marked_alone);
         rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
         rf_win::git_program::set(&self.git_path);
         rf_win::adb::configure(self.adb_enabled, &self.adb_path);
@@ -3338,6 +3353,7 @@ impl Settings {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
+        rf_win::glass::set_stay_in_capture(self.glass_stay_in_capture);
         gpui_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);

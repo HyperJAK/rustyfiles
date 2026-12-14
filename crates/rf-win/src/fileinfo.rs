@@ -9,7 +9,7 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetCompressedFileSizeW, GetDiskFreeSpaceW, GetVolumeInformationW, GetVolumePathNameW,
     INVALID_FILE_SIZE, OPEN_EXISTING, SetFileAttributesW,
 };
-use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_FRIENDLYDOCNAME, AssocQueryStringW};
+use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_EXECUTABLE, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_FRIENDLYDOCNAME, AssocQueryStringW};
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::wide::{from_wide, wide};
@@ -89,6 +89,18 @@ pub fn opens_with(path: &Path) -> Option<String> {
     assoc_string(path, ASSOCSTR_FRIENDLYAPPNAME, w!("open"))
 }
 
+/// Whether Windows' default for the file's type is a program of the user's own (7-Zip, WinRAR), not Windows' shell or rustyfiles: the
+/// program its `open` command runs. A type a shell extension opens (Windows' own zip folders) has no such program.
+pub fn opens_in_own_program(path: &Path) -> bool {
+    assoc_string(path, ASSOCSTR_EXECUTABLE, w!("open")).is_some_and(|exe| is_own_program(&exe))
+}
+
+/// `exe` (a path or a file name) is a program other than Windows' shell hosts and rustyfiles. Pure.
+pub fn is_own_program(exe: &str) -> bool {
+    let name = exe.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    !name.is_empty() && !["explorer.exe", "rundll32.exe", "dllhost.exe", "rustyfiles.exe", "openwith.exe"].contains(&name.as_str())
+}
+
 /// The name Windows gives the file type. Explorer shows this name in Properties.
 /// An archive therefore carries the full name its program registered for the type.
 /// The name follows the Windows display language. It is `None` when Windows knows no name for the type.
@@ -125,6 +137,22 @@ pub fn zone_blocked(path: &Path) -> bool {
         };
         text.lines().any(|l| l.trim().strip_prefix("ZoneId=").and_then(|v| v.trim().parse::<u32>().ok()).is_some_and(|z| z >= 3))
     })
+}
+
+/// Whether this user is refused the writing of `target`: the file itself when it is there, else a new file in its folder (tried with a
+/// file that is deleted as it is closed). Only a refusal counts (access denied); a file another program holds open, a folder that
+/// cannot be reached or anything else is left to the program that saves, as Windows' Save dialog leaves it. Blocks on the disk.
+pub fn write_refused(target: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    let tried = if target.exists() {
+        std::fs::OpenOptions::new().write(true).open(target).map(drop)
+    } else {
+        let Some(dir) = target.parent() else { return false };
+        let probe = dir.join(format!(".rustyfiles-write-test-{}.tmp", std::process::id()));
+        std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(probe).map(drop)
+    };
+    tried.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 /// The named data streams of a file or folder (NTFS alternate data streams): (name, bytes).
@@ -332,6 +360,18 @@ pub fn share_of(dir: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1655: 7-Zip chosen for archives is the user's program; Windows' zip folders and rustyfiles are not.
+    #[test]
+    fn an_archive_program_of_the_users_own_is_told_from_the_shell() {
+        use super::is_own_program;
+        assert!(is_own_program(r"C:\Program Files\7-Zip\7zFM.exe"));
+        assert!(is_own_program("WinRAR.exe"));
+        assert!(!is_own_program(r"C:\Windows\explorer.exe"));
+        assert!(!is_own_program(r"C:\Windows\System32\rundll32.exe"));
+        assert!(!is_own_program(r"C:\Users\me\AppData\Local\rustyfiles\current\RustyFiles.exe"));
+        assert!(!is_own_program(""));
+    }
+
     /// A stream written to a file is listed with its size; the file's own content is not.
     #[test]
     fn named_streams_are_listed() {

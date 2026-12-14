@@ -427,6 +427,8 @@ pub(crate) fn set_revealing(on: bool) {
 static TINT_OPACITY_OVERRIDE: Mutex<Option<f32>> = Mutex::new(None);
 /// The setting "freeze the glass while not in front" (see [`set_freeze_when_behind`]).
 static FREEZE_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The setting "keep windows visible to screen capture" (see [`set_stay_in_capture`]).
+static STAY_IN_CAPTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Other windows of ours (menus, flyouts, the Properties window, the preview pane's host) that asked to stay out of the screen capture.
 /// The exclusion only exists while some window has glass. With `CaptureMode::Affinity` it is applied when the first one gets it and
 /// lifted when the last one lets go, so a window that outlives the glass does not stay invisible to screenshots and screen sharing; with
@@ -690,6 +692,10 @@ pub fn attach_with(hwnd: isize, opts: GlassOptions) -> bool {
     let affinity = capture_mode() == CaptureMode::Affinity && !is_revealing();
     // (issue 2125: which window takes glass, and so leaves screen capture, could only be guessed from the outside)
     log::debug!("glass: window {hwnd:#x} attached (hidden from capture: {affinity})");
+    // (issue 2513: the user asked for windows that screen capture sees; this glass would hide this one)
+    if affinity && stays_in_capture() {
+        return fail_now(KEPT_IN_CAPTURE.into());
+    }
     if affinity && let Err(e) = set_affinity(hwnd, true) {
         return fail_now(format!("the window cannot be excluded from screen capture: {e}"));
     }
@@ -837,6 +843,24 @@ pub fn set_freeze_when_behind(on: bool) {
 pub fn freeze_when_behind() -> bool {
     FREEZE_BEHIND.load(Ordering::Acquire)
 }
+
+/// The setting "keep the windows visible to screen capture" (off by default, for the whole process). On, the glass is never drawn by
+/// hiding its windows from capture (`CaptureMode::Affinity`): where the engine has no capture session with an exclusion list, the
+/// windows fall back to their plain backdrop and stay in screenshots, recordings, screen sharing and remote desktop tools.
+/// (issue 2513: with Desktop Duplication every rustyfiles window, the dock and the desktop included, was missing from a remote
+/// desktop's picture, and no capture tool can get round `WDA_EXCLUDEFROMCAPTURE`.) Turned on while the engine runs in that mode, the
+/// windows that have glass fall back at the engine's next turn.
+pub fn set_stay_in_capture(on: bool) {
+    STAY_IN_CAPTURE.store(on, Ordering::Release);
+}
+
+/// The value set by [`set_stay_in_capture`].
+pub fn stays_in_capture() -> bool {
+    STAY_IN_CAPTURE.load(Ordering::Acquire)
+}
+
+/// Why a window falls back under [`set_stay_in_capture`].
+pub(crate) const KEPT_IN_CAPTURE: &str = "the setting keeps rustyfiles windows visible to screen capture, and this glass would have to hide them";
 
 /// The windows whose glass is not in front right now (behind or frozen), as the engine last saw them. Written by the engine, read by
 /// [`pointer_over`].

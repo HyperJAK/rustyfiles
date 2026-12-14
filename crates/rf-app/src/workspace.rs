@@ -2295,7 +2295,11 @@ impl Workspace {
             }
         }
         if let Some(loc) = extra_tab {
-            this.open_tab(loc, window, cx);
+            // (issue 2155: Win+E on a session that already had This PC or Home open added a second tab of the same place)
+            match this.tab_showing(&loc, cx) {
+                Some(ix) => this.activate(ix, window, cx),
+                None => this.open_tab(loc, window, cx),
+            }
         }
         // The tabs a window opens WITH are simply there: the opening animation is for a tab that is opened in a window one is looking
         // at. WHY: `open_tab` started it for the first tab too, so every new window spent its first third of a second growing its

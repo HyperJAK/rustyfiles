@@ -18,15 +18,44 @@ static RULES: RwLock<Option<Arc<Vec<OpenRule>>>> = RwLock::new(None);
 /// question is not asked.
 static OPEN_ALONE: AtomicBool = AtomicBool::new(false);
 
+/// Whether only a file that Windows treats as coming from the Internet goes to the packaged app on its own (settings
+/// `open_marked_alone`, issue 2128): a downloaded file (its Zone.Identifier stream names the Internet or Restricted zone) or one on a
+/// share Windows puts in the Internet zone. The folder's other files still walk with Previous and Next; such a file asks no
+/// "Is this from a trusted source?", and its Previous and Next stay on it.
+static MARKED_ALONE: AtomicBool = AtomicBool::new(false);
+
 /// Sets [`OPEN_ALONE`] from the settings, beside the lists (`rf_win::openrules::set`).
 pub fn set_open_alone(on: bool) {
     OPEN_ALONE.store(on, Ordering::Relaxed);
 }
 
+/// Sets [`MARKED_ALONE`] from the settings.
+pub fn set_open_marked_alone(on: bool) {
+    MARKED_ALONE.store(on, Ordering::Relaxed);
+}
+
 /// Whether this file is one a packaged app walks the folder with, as the settings have it now (`neighbours`, issue 70). False for
 /// every other file, and for all of them when the settings ask for the file alone: those open through the shell.
 pub fn opens_with_its_folder(path: &Path) -> bool {
-    !OPEN_ALONE.load(Ordering::Relaxed) && crate::neighbours::opens_in_packaged_app(path)
+    !OPEN_ALONE.load(Ordering::Relaxed)
+        // (issue 2128: the launch with the folder ends before Photos looks, and Photos then asks about every downloaded picture)
+        && !(MARKED_ALONE.load(Ordering::Relaxed) && from_the_internet(path))
+        && crate::neighbours::opens_in_packaged_app(path)
+}
+
+/// Whether Windows treats the file as coming from the Internet: a download mark, or a share addressed by an IP address or a dotted
+/// name (`\\192.168.1.5\share`, `\\nas.local\share`), which Windows puts in the Internet zone unless the user listed it, where a
+/// share named by a plain name (`\\nas\share`) is in the local intranet.
+fn from_the_internet(path: &Path) -> bool {
+    dotted_server(path) || crate::fileinfo::zone_blocked(path)
+}
+
+/// The server of a UNC path has a dot in its name (an IPv4 address or a dotted host name). Pure.
+fn dotted_server(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let Some(rest) = s.strip_prefix(r"\\").filter(|r| !r.starts_with(r"?\") && !r.starts_with(r".\")) else { return false };
+    // (WSL's own server is a local one, whatever its name)
+    rest.split('\\').next().is_some_and(|server| server.contains('.') && !server.eq_ignore_ascii_case("wsl.localhost"))
 }
 
 /// The user's lists, as the settings have them now.
@@ -176,6 +205,17 @@ pub fn open_in(program: &str, file: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 2128: a share Windows puts in the Internet zone is known by its dotted server name; a plain name and a local disk are not.
+    #[test]
+    fn a_share_by_address_or_dotted_name_counts_as_the_internet() {
+        assert!(dotted_server(Path::new(r"\\192.168.1.5\photos\a.jpg")));
+        assert!(dotted_server(Path::new(r"\\nas.local\photos\a.jpg")));
+        assert!(!dotted_server(Path::new(r"\\nas\photos\a.jpg")));
+        assert!(!dotted_server(Path::new(r"C:\photos\a.jpg")));
+        assert!(!dotted_server(Path::new(r"\\?\C:\photos\a.jpg")));
+        assert!(!dotted_server(Path::new(r"\\wsl.localhost\Ubuntu\a.jpg")));
+    }
 
     #[test]
     fn each_picture_keeps_the_sort_order_of_its_folder() {

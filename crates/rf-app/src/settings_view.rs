@@ -4944,6 +4944,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     if s.browse_archives {
         use crate::settings::ArchiveOpen as A;
+        // (issue 1655: the program the user chose for archives in Windows had no say in a double click here)
+        v.push(card(
+            p,
+            L::ExternalLink,
+            t!("Varsayılan programı olan arşivler o programla açılsın"),
+            Some(t!("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.")),
+            sw("archives-default-app", p, s.archives_follow_default_app, |s, v| s.archives_follow_default_app = v),
+        ));
         v.push(card(
             p,
             L::AppWindow,
@@ -6385,6 +6393,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Explorer'da açılan klasör pencereleri"),
             Some(t!("Diskteki bir klasörü gösteren yeni bir Explorer penceresi, onu kim açmış olursa olsun (bir program ya da siz) kapanır ve aynı yer rustyfiles'ta açılır. Bu Bilgisayar ve Denetim Masası gibi disk dışı yerler Explorer'da kalır. rustyfiles çalışırken geçerlidir.")),
             sw("catch-explorer", p, s.catch_explorer_windows, |s, v| s.catch_explorer_windows = v),
+        ),
+        // (issue 2513: a remote desktop tool saw none of rustyfiles' windows, the glass had hidden them from every capture)
+        card(
+            p,
+            L::Monitor,
+            t!("Ekran paylaşımında ve uzak masaüstünde görünür kal"),
+            Some(t!("Cam görünümü pencereleri ancak ekran yakalamadan gizleyerek çizebildiğinde cam çizilmez, pencere düz arka planla kalır. Ekran görüntüleri, kayıtlar, ekran paylaşımı ve uzak masaüstü programları rustyfiles'ı görür.")),
+            sw("stay-in-capture", p, s.glass_stay_in_capture, |s, v| s.glass_stay_in_capture = v),
         ),
     ]);
     // The one switch for the jobs that need administrator rights (off by default; crate::admin_helper): Windows asks once when it is

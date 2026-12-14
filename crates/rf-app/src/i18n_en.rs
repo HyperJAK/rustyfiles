@@ -3550,5 +3550,16 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows'un yönetici izni reddedildi; hiçbir şey değişmedi", "Windows' administrator permission was declined; nothing changed"),
     ("Görev Yöneticisi başlangıcı başka bir programın: dokunulmadı", "The Task Manager start belongs to another program: it was left alone"),
     ("HyperTask kurulu değil (Ayarlar › Eklentiler); hiçbir şey değişmedi", "HyperTask is not installed (Settings › Add-ons); nothing changed"),
+    // Staying visible to screen capture (issue 2513)
+    ("Ekran paylaşımında ve uzak masaüstünde görünür kal", "Stay visible to screen sharing and remote desktop"),
+    ("Cam görünümü pencereleri ancak ekran yakalamadan gizleyerek çizebildiğinde cam çizilmez, pencere düz arka planla kalır. Ekran görüntüleri, kayıtlar, ekran paylaşımı ve uzak masaüstü programları rustyfiles'ı görür.", "Where the glass could only be drawn by hiding the windows from screen capture, it is not drawn and the window keeps a plain backdrop. Screenshots, recordings, screen sharing and remote desktop tools see rustyfiles."),
+    // Downloaded files open alone in Windows' apps (issue 2128)
+    ("İndirilmiş dosyalar yalnız açılsın", "Open downloaded files on their own"),
+    ("İnternetten indirilmiş bir dosya ya da Windows'un İnternet bölgesine koyduğu bir paylaşımdaki dosya (IP adresiyle açılan bir NAS gibi) uygulamaya tek başına gider: \"Bu güvenilir bir kaynaktan mı?\" sorusu gelmez, Önceki ve Sonraki o dosyada kalır. Diğer dosyalar klasörde gezinmeye devam eder.", "A file downloaded from the Internet, or one on a share Windows puts in the Internet zone (such as a NAS opened by its IP address), goes to the app on its own: Windows doesn't ask \"Is this from a trusted source?\", and Previous and Next stay on that file. Other files still walk the folder."),
+    // Archives with a default program of their own (issue 1655)
+    ("Varsayılan programı olan arşivler o programla açılsın", "Open archives in their default program"),
+    ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
+    // A Save dialog in a folder the user may not write in (issue 1422)
+    ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
 ];
 
