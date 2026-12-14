@@ -3576,5 +3576,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows yönetici onayı isteyecek ve hesabınıza bu klasörü ve içindekileri okuma izni verecek. Klasörün izinleri kalıcı olarak değişir.", "Windows will ask for administrator approval and give your account read access to this folder and its contents. The folder's permissions change permanently."),
     ("Bu klasöre kalıcı erişim verilsin mi?", "Permanently get access to this folder?"),
     ("Klasöre erişim verilemedi", "Couldn't get access to the folder"),
+    ("Yazarken alt klasörlerde de ara", "Search subfolders while typing"),
+    ("Arama kutusu, yazmayı bıraktıktan yarım saniye sonra alt klasörleri de arar, Dosya Gezgini'ndeki gibi; kapalıyken yazmak bu klasörü süzer, Enter alt klasörleri arar", "Half a second after you stop typing, the search box searches the subfolders too, as File Explorer does; when off, typing filters this folder and Enter searches the subfolders"),
 ];
 

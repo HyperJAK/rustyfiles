@@ -2170,6 +2170,14 @@ impl FolderView {
         self.load(cx);
     }
 
+    /// A search refined as it is typed (issue 2709): the search shown is replaced by `to` without a step in Back's history, and the
+    /// focus stays in the search box.
+    pub fn replace_search(&mut self, to: Location, cx: &mut Context<Self>) {
+        self.history.replace_current(to);
+        self.filter.query.clear();
+        self.load(cx);
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         // in Settings a sub-page goes back to its category's cards first (the tab's history has one place for all of Settings)
         if *self.location() == Location::Settings && crate::settings_view::go_up(cx) {

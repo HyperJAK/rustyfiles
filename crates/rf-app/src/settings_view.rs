@@ -5098,6 +5098,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır")),
         sw("search-index", p, s.search_index, |s, v| s.search_index = v),
     ));
+    // (issue 2709: "it only searches the base folder im in, not subfolders like explorer does")
+    v.push(card(
+        p,
+        L::FolderSearch,
+        t!("Yazarken alt klasörlerde de ara"),
+        Some(t!("Arama kutusu, yazmayı bıraktıktan yarım saniye sonra alt klasörleri de arar, Dosya Gezgini'ndeki gibi; kapalıyken yazmak bu klasörü süzer, Enter alt klasörleri arar")),
+        sw("search-subfolders-live", p, s.search_subfolders_live, |s, v| s.search_subfolders_live = v),
+    ));
     // while a drive's first build runs, keep the status line moving: the entries counted so far
     // change every second or two, and a share can take minutes (issue 736's progress display)
     if cx.global::<Settings>().name_index && !collecting() && rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building) {

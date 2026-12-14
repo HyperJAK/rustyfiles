@@ -723,6 +723,9 @@ pub struct Workspace {
     /// then the clear row last): the arrow keys move it and Enter takes it, as with the address
     /// completions above. It was mouse-only, so the list could not be walked from the keyboard.
     search_hist_sel: Option<usize>,
+    /// The pending search of the subfolders while typing (issue 2709, Settings > Files > "Search subfolders while typing"):
+    /// replaced at every key, so it runs once typing pauses.
+    _live_search: Option<Task<()>>,
     /// Files' "Filter by" strip under the command bar (name filter for this folder).
     filter_bar: bool,
     // Enter targets the arrow-selected result rather than the first result in this filter session.
@@ -2042,6 +2045,9 @@ impl Workspace {
                 // typing takes the list away, so its highlight goes with it
                 this.search_hist_sel = None;
                 let q = input.read(cx).value().to_string();
+                if cx.global::<crate::settings::Settings>().search_subfolders_live {
+                    this.schedule_live_search(q.clone(), cx);
+                }
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
                     tab.update(cx, |v, cx| v.set_query(q, cx));
                 }
@@ -2189,6 +2195,7 @@ impl Workspace {
             _addr_task: None,
             search,
             search_hist_sel: None,
+            _live_search: None,
             filter_bar: false,
             filter_arrow_used: false,
             filter_input,
@@ -4309,6 +4316,40 @@ impl Workspace {
     }
 
     /// Searches the active tab's folder and its subfolders for `q`, and remembers the search.
+    /// Settings > Files > "Search subfolders while typing" (issue 2709): half a second after the last key the subfolders are
+    /// searched, as by Enter, but the focus stays in the box and the query is not added to the previous searches. A refined query
+    /// replaces the search shown instead of adding a step to Back; an emptied box goes back to the folder.
+    fn schedule_live_search(&mut self, q: String, cx: &mut Context<Self>) {
+        self._live_search = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                this._live_search = None;
+                if this.search_everywhere || this.tabs.is_empty() {
+                    return;
+                }
+                let q = q.trim().to_string();
+                let tab = this.active_tab().clone();
+                let here = tab.read(cx).location().clone();
+                match (here, q.is_empty()) {
+                    (Location::Search { root, query }, false) => {
+                        if query != q {
+                            tab.update(cx, |v, cx| v.replace_search(Location::Search { root, query: q }, cx));
+                        }
+                    }
+                    (Location::Search { .. }, true) => tab.update(cx, |v, cx| v.back(cx)),
+                    (_, true) => {}
+                    (l, false) => {
+                        // (only from a folder: a page that is no folder keeps typing as its filter)
+                        if let Some(root) = l.path().map(Path::to_path_buf) {
+                            tab.update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn run_search(&mut self, q: String, window: &mut Window, cx: &mut Context<Self>) {
         // (a page that is no folder, Home: every indexed drive, the empty root; it searched nothing at all before, issue 377)
         // the globe button (or an everywhere-search being edited) widens the scope to every indexed drive, issue 736
@@ -4324,7 +4365,12 @@ impl Workspace {
             return;
         }
         crate::settings::update(cx, |s| remember_search(&mut s.search_history, &q));
-        self.active_tab().clone().update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
+        // (a search the live search already shows is not run a second time: issue 2709)
+        self._live_search = None;
+        let to = Location::Search { root, query: q };
+        if *self.active_tab().read(cx).location() != to {
+            self.active_tab().clone().update(cx, |v, cx| v.navigate(to, cx));
+        }
         self.focus_active(window, cx);
     }
 
