@@ -580,7 +580,28 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
 /// 1.5 s after the shell host had started. Read back from a file, an icon costs well under a millisecond. A shortcut's icon can
 /// change while the shortcut file does not (its program was updated), so an icon served from the file is made again once the
 /// workers have nothing else to do (`REFRESH`), and the file then holds the new one: a changed icon is late by one start at most.
+/// Where the picture of a file that is not on the disk itself can be read from: the app's own function, which extracts a picture
+/// that is inside an archive (`set_member_copy`). None: such a file gets its type's icon, as before.
+static MEMBER_COPY: std::sync::RwLock<Option<fn(&Path) -> Option<PathBuf>>> = std::sync::RwLock::new(None);
+
+/// Sets (or, with None, takes away) the function that gives a file of the disk for a picture inside an archive (issue 2529:
+/// "pictures in an opened archive show as thumbnails, as in a normal folder"). It runs on the pool's workers, never on the
+/// interface's thread.
+pub fn set_member_copy(f: Option<fn(&Path) -> Option<PathBuf>>) {
+    *MEMBER_COPY.write().unwrap_or_else(|e| e.into_inner()) = f;
+}
+
 fn make_or_read(req: &Request) -> Option<Bgra> {
+    // (issue 2529: a picture inside an archive has no file of its own; the copy the app extracts is pictured in its place)
+    if matches!(req.kind, Kind::Thumbnail | Kind::ThumbnailOnly)
+        && let Some(f) = *MEMBER_COPY.read().unwrap_or_else(|e| e.into_inner())
+        && !req.path.exists()
+        && let Some(copy) = f(&req.path)
+    {
+        let mut r = Request::new(req.key, copy, req.size, req.kind);
+        r.fit = req.fit;
+        return make_or_read(&r);
+    }
     let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
     let kind = match req.kind {
         Kind::Thumbnail => 1,

@@ -17,6 +17,7 @@ use rf_core::Location;
 use rustyfiles_dialog::proto::{Mode, Request, Response, first_ext, read_msg, write_msg};
 
 use crate::folder_view::FolderView;
+use crate::settings::DialogPlacement;
 use crate::t;
 use crate::theme::{self, Palette};
 use crate::workspace::Workspace;
@@ -148,6 +149,22 @@ pub(crate) fn mirror_windows_apps(apps: Vec<String>) {
         }
         if let Err(e) = std::fs::write(&path, rustyfiles_dialog::proto::windows_apps_text(&apps)) {
             log::warn!("dialog app list: {e}");
+        }
+    });
+}
+
+/// Writes `Settings::dialog_custom_apps` to the file the dialog DLL reads (issue 735). Off the interface's thread.
+pub(crate) fn mirror_custom_apps(apps: Vec<String>) {
+    std::thread::spawn(move || {
+        let Some(path) = rustyfiles_dialog::proto::custom_apps_path() else { return };
+        if apps.is_empty() && !path.exists() {
+            return;
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&path, rustyfiles_dialog::proto::custom_apps_text(&apps)) {
+            log::warn!("dialog custom app list: {e}");
         }
     });
 }
@@ -297,6 +314,28 @@ fn picker_size_for(kept: Option<[u16; 2]>, screen: Size<Pixels>) -> Size<Pixels>
     }
 }
 
+/// The work area of `display`, or a stand-in 1920x1080 one when the toolkit lists no display (the fallback `picker_size` uses).
+fn display_area(display: Option<DisplayId>, cx: &App) -> Bounds<Pixels> {
+    display
+        .and_then(|id| cx.displays().into_iter().find(|d| d.id() == id))
+        .or_else(|| cx.primary_display())
+        .map(|d| d.visible_bounds())
+        .unwrap_or_else(|| Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1920.), px(1080.)),
+        })
+}
+
+/// Where the dialog window sits in the monitor's work area (issue 1022): centered on it, or at its top-left corner, always
+/// inside the area. Pure, in logical pixels.
+fn placement_bounds(placement: DialogPlacement, area: Bounds<Pixels>, want: Size<Pixels>) -> Bounds<Pixels> {
+    let sz = size(want.width.min(area.size.width), want.height.min(area.size.height));
+    match placement {
+        DialogPlacement::Center => Bounds::centered_at(area.center(), sz),
+        DialogPlacement::TopLeft => Bounds::new(area.origin, sz),
+    }
+}
+
 /// An empty layer over a part of the picker that tells the UI Automation provider where the part was drawn, in the window's client
 /// pixels, so a screen reader outlines the real name box and buttons instead of an estimate (PR 877). Nothing without a provider.
 fn uia_place(s: &PickSession, part: rf_win::picker_uia::PickerPart) -> impl IntoElement {
@@ -329,8 +368,8 @@ mod size_tests {
     }
 
     // (not `super::*`: GPUI's own `test` attribute would come with it)
-    use super::picker_size_for;
-    use gpui_kit::{px, size};
+    use super::{picker_size_for, placement_bounds};
+    use gpui_kit::{Bounds, point, px, size};
 
     #[test]
     fn the_pointer_snaps_only_in_the_save_dialog() {
@@ -348,6 +387,25 @@ mod size_tests {
         assert_eq!(picker_size_for(Some([900, 560]), laptop), size(px(900.), px(560.)));
         let big = picker_size_for(Some([2400, 1300]), laptop);
         assert!(big.width <= px(1216.) && big.height <= px(684.), "{big:?}");
+    }
+
+    /// Issue 1022: the dialog is centered in the target monitor's work area, or pinned to its top-left, and never spills out of it.
+    #[test]
+    fn the_dialog_is_placed_in_the_target_monitor() {
+        let secondary = Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1040.)));
+        let want = size(px(1100.), px(700.));
+        let centered = placement_bounds(super::DialogPlacement::Center, secondary, want);
+        assert_eq!(centered.center(), secondary.center());
+        let top_left = placement_bounds(super::DialogPlacement::TopLeft, secondary, want);
+        assert_eq!(top_left.origin, point(px(-1920.), px(0.)));
+        assert_eq!(top_left.size, want);
+        // a size kept on a bigger monitor does not spill out of a smaller one
+        let clamped = placement_bounds(super::DialogPlacement::TopLeft, secondary, size(px(3000.), px(1200.)));
+        assert_eq!(clamped.size, secondary.size);
+        // centered stays centered however big the dialog wants to be
+        let clamped = placement_bounds(super::DialogPlacement::Center, secondary, size(px(3000.), px(1200.)));
+        assert_eq!(clamped.center(), secondary.center());
+        assert_eq!(clamped.size, secondary.size);
     }
 }
 
@@ -400,8 +458,11 @@ fn open_window(pipe: File, req: Request, cx: &mut App) {
     // On the monitor of the window that asked, as Windows' own dialog is (issue 1022: an app on the second monitor got its Open
     // dialog in the middle of the primary one). Without an owner, or with one whose monitor the toolkit does not list: the primary.
     let display = owner_display(owner, cx);
+    // The user's placement preference decides where on that monitor's work area the dialog sits (issue 1022).
+    let placement = cx.try_global::<crate::settings::Settings>().map(|s| s.dialog_placement).unwrap_or_default();
+    let bounds = placement_bounds(placement, display_area(display, cx), picker_size(display, cx));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, picker_size(display, cx), cx))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display,
         window_min_size: Some(size(px(640.), px(400.))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
@@ -735,6 +796,19 @@ pub(crate) fn save_ext(spec: &str, default_ext: &str) -> Option<String> {
     first_ext(spec).or_else(|| (!default_ext.is_empty()).then(|| default_ext.to_string()))
 }
 
+/// Whether a name typed to save gets the chosen type's extension (or the app's default) added: when it has none, and also when what
+/// follows its last dot is no file type at all, only digits or words with a space ("Report 2026.12.14", "v1.2", "Q3. final"), unless
+/// the chosen type's patterns take the name as it is. Pure.
+///
+/// WHY (issue 2567: Outlook's saved Excel attachments came out "sometimes" without .xlsx). A name with a dot in it was taken as one
+/// that has an extension already, so nothing was added and a dated name such as "报表2026.12.14" was saved with none; Windows' own
+/// dialog adds the extension to such a name.
+pub(crate) fn wants_type_ext(name: &str, spec: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) else { return true };
+    let no_type = ext.is_empty() || ext.chars().all(|c| c.is_ascii_digit()) || ext.contains(' ');
+    no_type && !(first_ext(spec).is_some() && rustyfiles_dialog::proto::matches(spec, name))
+}
+
 /// The name box's text after the file type changed from `old` to `new`, as Windows' own dialog does it: a name ending in one of the
 /// old type's extensions gets the new type's first one ("photo.png" → "photo.jpg"). `None`: the text stays (no extension, one of
 /// another type, or a type with no extension of its own such as "All files").
@@ -928,10 +1002,12 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
             if !valid_save_target(&target) {
                 return tell(t!("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez."), window, cx);
             }
-            if target.extension().is_none() {
+            let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if wants_type_ext(&name, &s.patterns()) {
                 let ext = save_ext(&s.patterns(), &s.req.default_ext);
                 if let Some(ext) = ext {
-                    target.set_extension(ext);
+                    // (added after the whole name, never in place of a part of it: "2026.12.14" is not "2026.12" with the type ".14")
+                    target.set_file_name(format!("{name}.{ext}"));
                 }
             }
             if target.exists() && s.req.overwrite_prompt {
@@ -1184,6 +1260,20 @@ mod tests {
     }
 
     /// Issue 424: the chosen file type decides the extension, as in Windows' own dialog.
+    /// Issue 2567: a name whose last dot starts no file type still gets the type's extension; a real extension keeps its own.
+    #[test]
+    fn a_dated_or_numbered_name_still_gets_the_types_extension() {
+        use super::wants_type_ext;
+        assert!(wants_type_ext("report", "*.xlsx"));
+        assert!(wants_type_ext("报表2026.12.14", "*.xlsx"));
+        assert!(wants_type_ext("v1.2", "*.*"));
+        assert!(wants_type_ext("Q3. final", "*.xlsx"));
+        assert!(wants_type_ext(".hidden.", "*.txt"));
+        assert!(!wants_type_ext("report.xlsx", "*.xlsx"));
+        assert!(!wants_type_ext("notes.md", "*.txt"), "an extension of another type is the user's choice");
+        assert!(!wants_type_ext("video.264", "*.264"), "a type whose extension is digits");
+    }
+
     #[test]
     fn the_chosen_file_type_gives_the_extension() {
         assert_eq!(save_ext("*.jpg;*.jpeg", "png").as_deref(), Some("jpg"), "the chosen type over the app's default");

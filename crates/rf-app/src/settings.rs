@@ -1055,6 +1055,16 @@ impl SideElements {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DialogPlacement {
+    /// Centered on the monitor of the app that asked (the old behavior).
+    #[default]
+    Center,
+    /// Top-left of the app's monitor's work area.
+    TopLeft,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1080,6 +1090,9 @@ pub struct Settings {
     /// the file selection window ... is too large for a standard 1920x1080 px laptop screen".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picker_size: Option<[u16; 2]>,
+    /// Where the Open/Save window of other apps opens (issue 1022): centered on the monitor of the app that asked, or at the
+    /// top-left of that monitor's work area.
+    pub dialog_placement: DialogPlacement,
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
@@ -1298,6 +1311,10 @@ pub struct Settings {
     /// Programs (lower-case names, "myapp.exe") whose Open / Save windows stay Windows' own (issue 371). Added with the dialog's
     /// own button, removed in Settings › Advanced; mirrored to the file the dialog DLL reads (`rf_dialog::proto::windows_apps_path`).
     pub dialog_windows_apps: Vec<String>,
+    /// Programs (lower-case names) whose Open / Save windows are rustyfiles' even when the program adds options of its own to the
+    /// dialog (issue 735: Edge's upload, Excel; those fell back to Windows' dialog). Empty by default; mirrored to the file the dialog
+    /// DLL reads (`rf_dialog::proto::custom_apps_path`).
+    pub dialog_custom_apps: Vec<String>,
     /// Last window placement: [x, y, width, height, maximized (0/1)].
     pub window: Option<[f32; 5]>,
     /// Display UUID and the normal window's origin relative to that display.
@@ -1699,6 +1716,13 @@ pub struct Settings {
     /// Where an archive opened like a folder goes (Discord, 2026-11-20: "an option/toggle to make zips open separately from the
     /// normal window").
     pub archives_open_in: ArchiveOpen,
+    /// A double click on a disk image (.iso) mounts it as a drive, as File Explorer does, instead of opening it like a folder
+    /// (issues 1645, 1649: a game's installer inside an .iso said its files were damaged when it was started from the folder view,
+    /// which extracts only the one file). Off by default; Mount in the right-click menu works either way.
+    pub mount_disk_images: bool,
+    /// Pictures inside an archive opened like a folder show their thumbnails, as in a folder (issue 2529); each is extracted to the
+    /// temp folder for it, so it is off by default.
+    pub archive_thumbnails: bool,
     /// What a click on "Sıkıştır" in the right-click menu does: compress at once in this format, or (`Menu`) only open its submenu.
     pub quick_compress: QuickCompress,
     /// The "Create archive" dialog's last format, level and part size, which the next one opens with.
@@ -2159,6 +2183,7 @@ impl Default for Settings {
             picker_sidebar_rail: true,
             picker_see_through: false,
             picker_size: None,
+            dialog_placement: DialogPlacement::default(),
             sidebar_open: true,
             sidebar_rail: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
@@ -2240,6 +2265,7 @@ impl Default for Settings {
             dialog_folders: Default::default(),
             dialog_last_folders: Default::default(),
             dialog_windows_apps: Vec::new(),
+            dialog_custom_apps: Vec::new(),
             window: None,
             window_display: None,
             date_format: DatePref::Application,
@@ -2410,6 +2436,8 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            mount_disk_images: false,
+            archive_thumbnails: false,
             quick_compress: QuickCompress::Zip,
             archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
@@ -3115,6 +3143,8 @@ impl Settings {
         rf_win::tray::set_icon_file(self.app_icon.as_deref());
         // (the rows programs paint themselves in the context menu: painted by a helper process while this is on)
         rf_win::menu_rows::set_enabled(self.menu.painted_rows);
+        // (issue 2529: pictures inside archives get thumbnails from extracted copies only while this is on)
+        rf_win::thumbs::set_member_copy(self.archive_thumbnails.then_some(crate::archive_view::thumb_copy as fn(&std::path::Path) -> Option<std::path::PathBuf>));
         crate::background::sync_tray(self.run_in_background, self.hide_tray_icon);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::cursor_blur::sync(self);
@@ -3325,6 +3355,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     // the dialog DLL reads its per-app list from a file of its own (issue 371)
     if s.dialog_windows_apps != old.dialog_windows_apps {
         crate::picker::mirror_windows_apps(s.dialog_windows_apps.clone());
+    }
+    if s.dialog_custom_apps != old.dialog_custom_apps {
+        crate::picker::mirror_custom_apps(s.dialog_custom_apps.clone());
     }
     if s.state_api != old.state_api {
         crate::state_api::apply(s.state_api, cx);

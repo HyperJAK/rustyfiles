@@ -146,6 +146,22 @@ pub fn is_picture(ext: &str) -> bool {
     PictureFormat::of_ext(ext).is_some() || OTHER_PICTURES.contains(&ext) || is_camera_raw(ext)
 }
 
+/// Of the files of a folder, the pictures a conversion into `to` takes: every picture the converter reads, less those that already
+/// are `to` (a JPEG is not converted to JPEG). Told by the names. Pure.
+///
+/// WHY (issue 1151: "right-clicking directly on a folder to convert all supported images inside it"). The menu converted a
+/// selection of files only.
+pub fn pictures_to_convert(files: &[std::path::PathBuf], to: PictureFormat) -> Vec<std::path::PathBuf> {
+    files
+        .iter()
+        .filter(|p| {
+            let ext = ext_of(p);
+            is_picture(&ext) && PictureFormat::of_ext(&ext) != Some(to)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether a file with this extension is a camera's RAW file (see [`CAMERA_RAW`]).
 pub fn is_camera_raw(ext: &str) -> bool {
     CAMERA_RAW.contains(&ext)
@@ -381,6 +397,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Issue 1151: a folder's pictures, less the ones already in the target format and the files that are no pictures.
+    #[test]
+    fn a_folders_pictures_are_those_not_yet_in_the_format() {
+        let p = |s: &str| std::path::PathBuf::from(s);
+        let files = [p("a.png"), p("b.JPG"), p("notes.txt"), p("c.heic"), p("d.jpeg"), p("e")];
+        assert_eq!(pictures_to_convert(&files, PictureFormat::Jpeg), [p("a.png"), p("c.heic")]);
+        assert_eq!(pictures_to_convert(&files, PictureFormat::Avif), [p("a.png"), p("b.JPG"), p("c.heic"), p("d.jpeg")]);
+        assert!(pictures_to_convert(&[p("x.txt")], PictureFormat::Png).is_empty());
     }
 
     #[test]

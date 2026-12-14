@@ -16,7 +16,7 @@ use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
-    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, FolderAnimPref, IconThemePref, IdePref, MenuPlace, PlaceholderIconsPref, ProgramCommands, RendererPref,
+    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, MenuPlace, PlaceholderIconsPref, ProgramCommands, RendererPref,
     Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
@@ -4780,6 +4780,22 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 s.archives_open_in = v
             }),
         ));
+        // issues 1645, 1649: an .iso is a disk to install from more often than an archive to look into
+        v.push(card(
+            p,
+            L::Disc3,
+            t!("Disk kalıplarını sürücü olarak bağla"),
+            Some(t!("Bir .iso dosyasına çift tıklamak onu Dosya Gezgini gibi bir sürücü olarak bağlar; içindeki kurulum programları eksiksiz çalışır")),
+            sw("mount-images", p, s.mount_disk_images, |s, v| s.mount_disk_images = v),
+        ));
+        // issue 2529: a picture inside an archive showed its type's icon only
+        v.push(card(
+            p,
+            L::Image,
+            t!("Arşivlerin içindeki resimlerin küçük resimleri"),
+            Some(t!("Arşivin içindeki resimler klasördeki gibi küçük resimle görünür; her biri bunun için geçici bir klasöre çıkarılır")),
+            sw("archive-thumbs", p, s.archive_thumbnails, |s, v| s.archive_thumbnails = v),
+        ));
     }
     {
         use crate::settings::QuickCompress as Q;
@@ -6260,6 +6276,23 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken kenar çubuğu bir simge şerididir, üstüne gelince açılır. Pencerede kenarını sürükleyerek de değişir.")),
         sw("picker-sidebar", p, !s.picker_sidebar_rail, |s, v| s.picker_sidebar_rail = !v),
     ));
+    // issue 1022: the dialog used to open on the primary monitor even when the app was on a secondary one
+    out.push(card(
+        p,
+        L::Monitor,
+        t!("Aç / Kaydet penceresinin konumu"),
+        Some(t!("Diğer programların Aç / Kaydet penceresi programın olduğu ekranda açılır; konumu buradan seçilir.")),
+        dropdown(
+            "dialog-placement",
+            p,
+            s.dialog_placement,
+            vec![
+                (DialogPlacement::Center, t!("Ekranın ortası").into()),
+                (DialogPlacement::TopLeft, t!("Sol üst köşe").into()),
+            ],
+            |s, v| s.dialog_placement = v,
+        ),
+    ));
     // the folders some apps' Open / Save windows always start in (set with the pin button of the dialog)
     for (i, (app, dir)) in s.dialog_folders.iter().enumerate() {
         let key = app.clone();
@@ -6323,6 +6356,60 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                             button(("dlg-windows", i), &pp, t!("Kaldır"), move |_, cx| {
                                 let key = key.clone();
                                 crate::settings::update(cx, move |s| s.dialog_windows_apps.retain(|a| *a != key));
+                            }),
+                        )
+                    })
+                    .collect()
+            },
+            cx,
+        ));
+    }
+    // the apps whose Open / Save windows are rustyfiles' even when they add options of their own (issue 735: Edge's upload, Excel,
+    // InDesign's Relink fell back to Windows' dialog with "customized=true"); empty unless the user adds one, as the list above
+    {
+        let apps = s.dialog_custom_apps.clone();
+        let pp = *p;
+        let add = button("dlg-custom-add", p, t!("Program ekle…"), |_, cx| {
+            // (on the shell thread, never inside the click, as above)
+            let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
+            let title = t!("Kendi seçenekleri olsa da rustyfiles'ın Aç / Kaydet penceresini alacak program").to_string();
+            let label = t!("Programlar").to_string();
+            rf_win::sta::run(move |owner| {
+                let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::File { filters: &[(&label, "*.exe")] }));
+            });
+            cx.spawn(async move |cx| {
+                let Ok(Some(exe)) = rx.await else { return };
+                let Some(key) = exe.file_name().map(|n| n.to_string_lossy().trim().to_lowercase()).filter(|k| !k.is_empty()) else { return };
+                cx.update(|cx| {
+                    settings::update(cx, move |s| {
+                        if !s.dialog_custom_apps.contains(&key) {
+                            s.dialog_custom_apps.push(key);
+                            s.dialog_custom_apps.sort();
+                        }
+                    })
+                });
+            })
+            .detach();
+        });
+        out.push(expander(
+            "dlg-custom-apps",
+            p,
+            L::AppWindow,
+            t!("Kendi seçenekleri olsa da rustyfiles'ın penceresini alan programlar"),
+            Some(t!("Programın Aç / Kaydet penceresine eklediği seçenekler (bir onay kutusu, bir liste) gösterilmez; programın verdiği değerlerde kalır.")),
+            Some(add),
+            move || {
+                apps.iter()
+                    .enumerate()
+                    .map(|(i, app)| {
+                        let key = app.clone();
+                        sub(
+                            &pp,
+                            app.trim_end_matches(".exe"),
+                            Some(t!("Bu programda rustyfiles'ın Aç / Kaydet penceresi açılır, programın kendi seçenekleri olsa da.")),
+                            button(("dlg-custom", i), &pp, t!("Kaldır"), move |_, cx| {
+                                let key = key.clone();
+                                crate::settings::update(cx, move |s| s.dialog_custom_apps.retain(|a| *a != key));
                             }),
                         )
                     })
