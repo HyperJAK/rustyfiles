@@ -2614,6 +2614,7 @@ impl Workspace {
                 });
             }
             FolderEvent::SftpQuestion(q) => crate::sftp_ask::ask(q.clone(), emitter.downgrade(), window, cx),
+            FolderEvent::FtpLogin(url, wrong) => crate::sftp_ask::ftp_login(url.clone(), *wrong, emitter.downgrade(), window, cx),
             FolderEvent::BulkRename(paths) => this.open_bulk_rename(paths.clone(), window, cx),
             FolderEvent::AddToShelf(paths) => {
                 let paths = paths.clone();

@@ -3479,5 +3479,11 @@ pub const EN: &[(&str, &str)] = &[
     ("This ADB folder is read-only for now", "This ADB folder is read-only for now"),
     ("Copying and changing files over ADB come in a later version.", "Copying and changing files over ADB come in a later version."),
     ("Properties are not shown for items on an ADB device yet.", "Properties are not shown for items on an ADB device yet."),
+    // FTP sign-in (issue 2149): English in both places where no Turkish exists yet
+    ("The FTP server asks for a user name and password", "The FTP server asks for a user name and password"),
+    ("The user name or the password was not accepted. Try again.", "The user name or the password was not accepted. Try again."),
+    ("This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved.", "This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved."),
+    ("Kullanıcı adı", "User name"),
+    ("Kullanıcı adı boş olamaz", "The user name cannot be empty"),
 ];
 

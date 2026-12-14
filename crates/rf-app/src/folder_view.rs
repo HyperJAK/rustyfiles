@@ -686,6 +686,8 @@ pub enum FolderEvent {
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
     SftpQuestion(rf_win::sftp::Question),
+    /// An FTP server refused the anonymous sign-in, or the one typed (`true`): ask for a user name and password (issue 2149).
+    FtpLogin(String, bool),
     /// Open/Save dialog: files were opened (double click, Enter): they are the answer.
     Picked(Vec<PathBuf>),
     /// Settings → "Typing filters this folder": a letter typed in the list opens the filter bar with it (issue 106).
@@ -3823,6 +3825,10 @@ impl FolderView {
                             // an SFTP server's key to trust, or a password to type: the workspace asks, then lists again (issue 1379)
                             self.error = Some(t!("SFTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::SftpQuestion(q));
+                        } else if let Some((url, wrong)) = rf_win::ftp::login_question(&e) {
+                            // a server that wants a sign-in: the workspace asks for one, then lists again (issue 2149)
+                            self.error = Some(t!("The FTP server asks for a user name and password").to_string());
+                            cx.emit(FolderEvent::FtpLogin(url, wrong));
                         } else if e != "İptal edildi" {
                             self.error = Some(e);
                             self.offer_bitlocker_unlock(cx);
