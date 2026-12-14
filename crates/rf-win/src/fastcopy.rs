@@ -1094,7 +1094,7 @@ pub fn interrupted() -> Vec<Interrupted> {
     let mut out = Vec::new();
     for e in rd.flatten() {
         let path = e.path();
-        if path.extension().and_then(|x| x.to_str()) != Some("jrn") || crate::journal::in_use(&path) {
+        if path.extension().and_then(|x| x.to_str()) != Some("jrn") || crate::journal::in_use(&path) || is_claimed(&path) {
             continue;
         }
         match load(&path) {
@@ -1106,6 +1106,33 @@ pub fn interrupted() -> Vec<Interrupted> {
     }
     out.sort_by(|a, b| a.journal.cmp(&b.journal));
     out
+}
+
+/// Journals a resume of this process has taken and not let go yet.
+///
+/// WHY (issue 2498: a cut-off folder move "keeps asking to continue", and the copy then said a path could not be found). The app
+/// asks about the next cut-off job right after "Devam et" starts one, and a journal counted as in use only once the resume had
+/// opened it again, which comes after the job's files are looked at. A large move was still being looked at when the next
+/// question came, so the same job was offered again, and a second resume of it ran beside the first and found its files gone.
+static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Takes `journal` for a resume (on the thread that asks, before the work starts). `false`: a resume already has it.
+pub fn claim(journal: &Path) -> bool {
+    let mut c = CLAIMED.lock().unwrap_or_else(|p| p.into_inner());
+    if c.iter().any(|j| j == journal) {
+        return false;
+    }
+    c.push(journal.to_path_buf());
+    true
+}
+
+/// Lets go of a journal [`claim`] took.
+pub fn unclaim(journal: &Path) {
+    CLAIMED.lock().unwrap_or_else(|p| p.into_inner()).retain(|j| j != journal);
+}
+
+fn is_claimed(journal: &Path) -> bool {
+    CLAIMED.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|j| j == journal)
 }
 
 /// Forget an interrupted job (what it copied stays).
@@ -1429,6 +1456,19 @@ mod leftover_tests {
         assert!(t.cancel.load(Ordering::Relaxed));
         t.results.lock().unwrap().push(("a".into(), "b".into()));
         assert!(main.results.lock().unwrap().is_empty(), "its results stay its own");
+    }
+
+    /// Issue 2498: a job that a resume has taken is not offered again, and a second resume of it does not start.
+    #[test]
+    fn a_claimed_journal_is_resumed_once() {
+        let j = PathBuf::from(r"C:\nowhere\rf-claim-test.jrn");
+        assert!(claim(&j));
+        assert!(is_claimed(&j));
+        assert!(!claim(&j), "a second resume of the same job");
+        unclaim(&j);
+        assert!(!is_claimed(&j));
+        assert!(claim(&j));
+        unclaim(&j);
     }
 }
 

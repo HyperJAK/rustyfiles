@@ -1353,6 +1353,10 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui_kit::Window,
 
 /// Carries a cut-off job on in the Status Center, with its original plan.
 pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
+    // (issue 2498: one resume per job; the next question must not offer it again while this one starts)
+    if !rf_win::fastcopy::claim(&job.journal) {
+        return;
+    }
     let verb = match job.kind {
         Transfer::Copy => t!("Kopyalanıyor"),
         Transfer::Move => t!("Taşınıyor"),
@@ -1364,7 +1368,9 @@ pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     start_with(cx, title, move |t| {
         noted.note(job.kind, &job.sources, &job.dest);
         t.limit.store(limit, Ordering::Relaxed);
-        rf_win::fastcopy::resume(&job.journal, t)
+        let r = rf_win::fastcopy::resume(&job.journal, t);
+        rf_win::fastcopy::unclaim(&job.journal);
+        r
     }, Some(on_done));
 }
 
