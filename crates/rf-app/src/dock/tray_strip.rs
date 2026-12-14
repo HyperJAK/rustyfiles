@@ -88,6 +88,8 @@ struct PressState {
 struct Drag {
     key: IconKey,
     target: DropTarget,
+    /// The panel's gap the pointer is at while an icon of the panel is dragged over the panel (issue 2483).
+    gap: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -777,6 +779,8 @@ pub struct OverflowData {
     pub limits: ts::OvfLimits,
     pub dragged: Option<usize>,
     pub drop_into: bool,
+    /// Where a dragged icon of the panel would land in it: the gap before that cell (the number of cells: after the last; issue 2483).
+    pub drop_gap: Option<usize>,
     pub hover: Option<usize>,
     /// The cell a button is held on (not yet a drag).
     pub pressed: Option<usize>,
@@ -784,7 +788,7 @@ pub struct OverflowData {
 
 pub fn overflow_data(cx: &App) -> OverflowData {
     let Some(st) = cx.try_global::<TrayState>() else {
-        return OverflowData { count: 0, total: 0, limits: ts::OvfLimits::UNBOUNDED, dragged: None, drop_into: false, hover: None, pressed: None };
+        return OverflowData { count: 0, total: 0, limits: ts::OvfLimits::UNBOUNDED, dragged: None, drop_into: false, drop_gap: None, hover: None, pressed: None };
     };
     let dragged = st.drag.as_ref().and_then(|d| st.index_of(d.key)).and_then(|i| st.lay.overflow.iter().position(|&o| o == i));
     let hover = match st.hover {
@@ -804,6 +808,8 @@ pub fn overflow_data(cx: &App) -> OverflowData {
         limits,
         dragged,
         drop_into: dragged.is_none() && st.drag.as_ref().is_some_and(|d| d.target == DropTarget::Overflow),
+        // (beside the dragged icon itself nothing would move: no marker there)
+        drop_gap: dragged.and_then(|src| st.drag.as_ref().and_then(|d| d.gap).filter(|&g| g != src && g != src + 1)),
         hover,
         pressed,
     }
@@ -968,21 +974,23 @@ fn poll_once(cx: &mut App) -> bool {
         Step::DragBegan => {
             cx.update_global::<TrayState, _>(|s, _| {
                 s.press = Some(ps);
-                s.drag = Some(Drag { key, target: DropTarget::Nowhere });
+                s.drag = Some(Drag { key, target: DropTarget::Nowhere, gap: None });
             });
             super::tray_tip::block(true, cx);
             true
         }
         Step::DragMove => {
             cx.global_mut::<TrayState>().press = Some(ps);
-            if let Some(target) = drop_target_at(cursor, cx)
-                && cx.try_global::<TrayState>().and_then(|s| s.drag).is_some_and(|d| d.target != target)
-            {
-                cx.update_global::<TrayState, _>(|s, _| {
-                    if let Some(d) = &mut s.drag {
-                        d.target = target;
-                    }
-                });
+            if let Some(target) = drop_target_at(cursor, cx) {
+                let gap = panel_gap(key, target, cursor, cx);
+                if cx.try_global::<TrayState>().and_then(|s| s.drag).is_some_and(|d| d.target != target || d.gap != gap) {
+                    cx.update_global::<TrayState, _>(|s, _| {
+                        if let Some(d) = &mut s.drag {
+                            d.target = target;
+                            d.gap = gap;
+                        }
+                    });
+                }
             }
             true
         }
@@ -990,7 +998,8 @@ fn poll_once(cx: &mut App) -> bool {
             end_press(cx);
             if dragged {
                 if let Some(target) = drop_target_at(cursor, cx) {
-                    drop_icon(key, target, cx);
+                    let gap = panel_gap(key, target, cursor, cx);
+                    drop_icon(key, target, gap, cx);
                 }
             } else {
                 finish_click(&ps, cursor, cx);
@@ -1030,12 +1039,35 @@ fn drop_target_at(cursor: (i32, i32), cx: &App) -> Option<DropTarget> {
     Some(ts::drop_target(&Geometry { glass, scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: overflow_rect(cx) }, cursor))
 }
 
-/// A dragged icon was let go on `target`: the order changes (and is written) when that moves something.
-fn drop_icon(key: IconKey, target: DropTarget, cx: &mut App) {
+/// The panel's gap under `cursor` (device px) while icon `key`, one of the panel's, is dragged over the open panel; `None` otherwise
+/// (issue 2483: the panel's icons can be put in order inside it).
+fn panel_gap(key: IconKey, target: DropTarget, cursor: (i32, i32), cx: &App) -> Option<usize> {
+    if target != DropTarget::Overflow {
+        return None;
+    }
+    let st = cx.try_global::<TrayState>()?;
+    let icon = st.index_of(key)?;
+    if !st.lay.overflow.contains(&icon) {
+        return None;
+    }
+    let rect = overflow_rect(cx)?;
+    let scale = host::monitor_work(cx).map_or(1.0, |(s, _)| s).max(0.01);
+    let (x, y) = ((cursor.0 - rect.left) as f32 / scale, (cursor.1 - rect.top) as f32 / scale);
+    Some(ts::ovf_gap(st.lay.overflow.len(), x, y, panel_limits(st, cx)))
+}
+
+/// A dragged icon was let go on `target` (`gap`: at that gap of the panel, see [`panel_gap`]): the order changes (and is written) when
+/// that moves something.
+fn drop_icon(key: IconKey, target: DropTarget, gap: Option<usize>, cx: &mut App) {
     let Some(st) = cx.try_global::<TrayState>() else { return };
     let Some(icon) = st.index_of(key) else { return };
     let in_overflow = st.lay.overflow.contains(&icon);
-    let Some((dest, at)) = ts::drop_move(&st.lay.visible, icon, in_overflow, target, ts::capacity(st.limit)) else { return };
+    let moved = match gap {
+        // (issue 2483: an icon of the panel let go inside the panel moves there; it used to be a click that wandered)
+        Some(gap) if in_overflow => ts::ovf_move(&st.lay.overflow, &st.arr.hidden, icon, gap),
+        _ => ts::drop_move(&st.lay.visible, icon, in_overflow, target, ts::capacity(st.limit)),
+    };
+    let Some((dest, at)) = moved else { return };
     let changed = cx.update_global::<TrayState, _>(|s, _| s.move_icon(icon, dest, at));
     if changed {
         save_order(cx);
@@ -1589,7 +1621,7 @@ mod tests {
     #[test]
     fn a_dragged_icon_that_goes_away_ends_the_drag_and_a_host_that_goes_ends_the_strip() {
         let mut st = loaded(2560.0);
-        st.drag = Some(Drag { key: 103, target: DropTarget::Nowhere });
+        st.drag = Some(Drag { key: 103, target: DropTarget::Nowhere, gap: None });
         let mut snap = tray_source::test_snapshot(0);
         snap.icons.retain(|i| i.key != 103);
         let _ = st.set_snapshot(Some(snap), Some(2560.0));

@@ -529,6 +529,75 @@ mod ovf_width_tests {
     }
 }
 
+/// The gap of the panel at (`x`, `y`), logical px in the panel of `count` cells within `limits`: before the cell under the point, or
+/// after it when the point is in the cell's right half (issue 2483: an icon dragged inside the panel goes there). A point beside the
+/// grid counts as the nearest row's start or end, one under the last row as the last row.
+pub fn ovf_gap(count: usize, x: f32, y: f32, limits: OvfLimits) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let cols = ovf_grid(count, limits).cols.max(1);
+    let row = (((y - OVF_PAD) / OVF_CELL).floor().max(0.0) as usize).min((count - 1) / cols);
+    let col_f = (x - OVF_PAD) / limits.slot(cols);
+    let col = (col_f.floor().max(0.0) as usize).min(cols - 1);
+    let after = col_f - col as f32 >= 0.5;
+    (row * cols + col + usize::from(after)).min(count)
+}
+
+/// What letting go an icon of the panel at gap `gap` of the panel asks of the order (issue 2483): `panel` are the panel's icons as they
+/// are drawn, `hidden[i]` says icon `i` was put there by the user (the others are the strip's that did not fit). The icon goes among
+/// the hidden ones, after as many of them as stand before the gap; `None` when it is let go beside itself or is not in the panel.
+/// An icon of the strip that did not fit becomes a hidden one by this, and stays in the panel.
+pub fn ovf_move(panel: &[usize], hidden: &[bool], icon: usize, gap: usize) -> Option<(Dest, usize)> {
+    let src = panel.iter().position(|&p| p == icon)?;
+    if gap == src || gap == src + 1 {
+        return None;
+    }
+    let at = reorder_index(Some(src), gap);
+    let rest: Vec<usize> = panel.iter().copied().filter(|&p| p != icon).collect();
+    let before = rest[..at.min(rest.len())].iter().filter(|&&p| hidden.get(p).copied().unwrap_or(false)).count();
+    Some((Dest::Hidden, before))
+}
+
+#[cfg(test)]
+mod ovf_reorder_tests {
+    use super::*;
+
+    /// Issue 2483: an icon dragged inside the hidden-icons panel lands at the gap under the pointer.
+    #[test]
+    fn a_point_in_the_panel_is_the_gap_before_or_after_the_cell_under_it() {
+        let free = OvfLimits::UNBOUNDED;
+        // eight icons: four columns, two rows
+        let [x, y, w, h] = ovf_cell_in(8, 5, free);
+        assert_eq!(ovf_gap(8, x + 2.0, y + h / 2.0, free), 5, "the left half of cell 5: before it");
+        assert_eq!(ovf_gap(8, x + w - 2.0, y + h / 2.0, free), 6, "the right half: after it");
+        assert_eq!(ovf_gap(8, 0.0, 0.0, free), 0, "the padding at the top left: the start");
+        assert_eq!(ovf_gap(8, 1000.0, y + h / 2.0, free), 8, "right of the last row: the end");
+        assert_eq!(ovf_gap(8, x + 2.0, 1000.0, free), 5, "under the grid: the last row");
+        assert_eq!(ovf_gap(0, 10.0, 10.0, free), 0);
+    }
+
+    #[test]
+    fn an_icon_let_go_in_the_panel_moves_among_the_hidden_ones() {
+        // the panel shows 4, 1, 7, 2; all were hidden by the user
+        let hidden = [false, true, true, false, true, false, false, true];
+        let panel = [4, 1, 7, 2];
+        // 2 dragged to the front: the first of the hidden ones
+        assert_eq!(ovf_move(&panel, &hidden, 2, 0), Some((Dest::Hidden, 0)));
+        // 4 dragged to the end (gap 4): after the other three
+        assert_eq!(ovf_move(&panel, &hidden, 4, 4), Some((Dest::Hidden, 3)));
+        // 4 dragged between 7 and 2 (gap 3): after 1 and 7
+        assert_eq!(ovf_move(&panel, &hidden, 4, 3), Some((Dest::Hidden, 2)));
+        // let go beside itself, or an icon that is not in the panel: nothing moves
+        assert_eq!(ovf_move(&panel, &hidden, 1, 1), None);
+        assert_eq!(ovf_move(&panel, &hidden, 1, 2), None);
+        assert_eq!(ovf_move(&panel, &hidden, 0, 0), None);
+        // an icon that only did not fit the strip (3) counts for no place among the hidden ones
+        let panel = [3, 1, 7];
+        assert_eq!(ovf_move(&panel, &hidden, 7, 1), Some((Dest::Hidden, 0)));
+    }
+}
+
 /// The cell at (`x`, `y`), logical px in the panel.
 pub fn ovf_hit(count: usize, x: f32, y: f32) -> Option<usize> {
     (0..count).find(|&i| {
