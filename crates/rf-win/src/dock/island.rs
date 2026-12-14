@@ -9,9 +9,10 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GCL_STYLE, GWL_EXSTYLE, GWLP_WNDPROC, GetClassLongPtrW, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, MINMAXINFO, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, SetPropW, GetPropW, RemovePropW, ScreenToClient, ShowWindow,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, SetPropW, GetPropW, RemovePropW, ShowWindow,
     WM_DPICHANGED, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
@@ -333,8 +334,8 @@ pub fn publish_overlay_slot(hwnd: isize, screen: [i32; 4]) -> bool {
         return false;
     }
     unsafe {
-        if ScreenToClient(h, &mut top_left).is_err()
-            || ScreenToClient(h, &mut bottom_right).is_err()
+        if !ScreenToClient(h, &mut top_left).as_bool()
+            || !ScreenToClient(h, &mut bottom_right).as_bool()
         {
             clear_overlay_slot(hwnd);
             return false;
@@ -348,7 +349,7 @@ pub fn publish_overlay_slot(hwnd: isize, screen: [i32; 4]) -> bool {
     ];
     unsafe {
         for (name, value) in values {
-            if SetPropW(h, name, HANDLE(value as *mut std::ffi::c_void)).is_err() {
+            if SetPropW(h, name, Some(HANDLE(value as *mut std::ffi::c_void))).is_err() {
                 clear_overlay_slot(hwnd);
                 return false;
             }
