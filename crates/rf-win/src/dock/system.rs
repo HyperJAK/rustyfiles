@@ -961,6 +961,14 @@ unsafe fn apply_other_bands(system: windows::Win32::Foundation::HWND, ctx: &mut 
     }
 }
 
+/// The screens changed or the PC woke up: every band that was given up on is tried again at the next apply (issue 1389).
+fn rearm_bands(ctx: &mut Ctx) {
+    ctx.band.rearm();
+    for o in ctx.others.iter_mut() {
+        o.band.rearm();
+    }
+}
+
 /// A hidden window for one other monitor's band. Its only work is to pass Explorer's toolbar notifications on to the system window,
 /// which looks at every band then.
 unsafe fn other_bar_window(system: windows::Win32::Foundation::HWND) -> Option<isize> {
@@ -1242,6 +1250,7 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE => {
+                rearm_bands(ctx);
                 schedule_layout(ctx);
                 LRESULT(0)
             }
@@ -1269,6 +1278,7 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             }
             WM_POWERBROADCAST => {
                 if wp.0 == PBT_RESUME {
+                    rearm_bands(ctx);
                     ctx.emit(SystemEvent::TimeChanged);
                     schedule_layout(ctx);
                 }
