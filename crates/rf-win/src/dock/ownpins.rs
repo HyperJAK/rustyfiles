@@ -106,13 +106,20 @@ impl OwnPin {
     }
 }
 
+/// Whether a dock app's key is a window's AppUserModelID rather than a program's path or a process (`tasklist::Task::group`).
+fn is_app_id(key: &str) -> bool {
+    !key.is_empty() && !key.starts_with("pid:") && !key.contains(['\\', '/', ':'])
+}
+
 /// The pin for a dock app that is not pinned yet. `None` when the app cannot be started again (no known way to start it): a pin that
 /// does nothing is no pin.
 pub fn pin_from_app(app: &DockApp) -> Option<OwnPin> {
     let launch = app.launch.as_ref()?;
     let (launch_rec, exe, aumid) = match launch {
         Launch::Link(path) => (LaunchRec::Link { path: path.clone() }, None, None),
-        Launch::Exe { path, args } => (LaunchRec::Exe { path: path.clone(), args: args.clone() }, Some(path.to_string_lossy().to_lowercase()), looks_packaged(&app.key).then(|| app.key.to_lowercase())),
+        // (a window that names its own app id keeps it on the pin, so that its windows are its pin's and not another pin's of the same
+        // program: issue 1546, a second Chrome profile)
+        Launch::Exe { path, args } => (LaunchRec::Exe { path: path.clone(), args: args.clone() }, Some(path.to_string_lossy().to_lowercase()), (looks_packaged(&app.key) || is_app_id(&app.key)).then(|| app.key.to_lowercase())),
         Launch::Packaged(id) => (LaunchRec::Packaged { id: id.clone() }, None, Some(id.to_lowercase())),
     };
     // the icon: the app's own; a running window's own icon cannot be kept, so the program's (or the package's) is used
@@ -188,7 +195,10 @@ impl PinFile {
                     Some(Launch::Exe { path, .. }) | Some(Launch::Link(path)) => Some(path.to_string_lossy().to_lowercase()),
                     _ => None,
                 }?;
-                same(&|p| p.program().as_deref() == Some(theirs.as_str()))
+                // (a pin with an id of its own that is not this app's id is another app of the same program: issue 1546, a second Chrome
+                // profile's window was taken for the first profile's pin, and "Pin to the dock" did nothing)
+                let other_app = |p: &OwnPin| is_app_id(&key) && p.aumid.as_deref().is_some_and(|id| id != key);
+                same(&|p| !other_app(p) && p.program().as_deref() == Some(theirs.as_str()))
             })
             .or_else(|| {
                 // The name is the weakest evidence: a different program with the same name (a second build of the same app, a copy)
@@ -706,6 +716,23 @@ mod tests {
         assert_eq!(f.find(&dock_app("chrome", "unknown", None, false)), None, "another program with the same name is not the pinned one");
         assert_eq!(f.find(&dock_app("Unknown", "unknown", None, false)), None);
         assert_eq!(f.find(&dock_app("", "", None, false)), None, "an empty name matches nothing");
+    }
+
+    #[test]
+    fn a_second_profile_of_one_program_is_pinned_beside_the_first() {
+        // (issue 1546: two Chrome profiles, each window under its profile's own id, both started by chrome.exe)
+        let chrome = || Some(Launch::Exe { path: PathBuf::from(r"C:\a\chrome.exe"), args: String::new() });
+        let mut f = PinFile::default();
+        f.seed(&[pinned("Chrome", Some("chrome"), Some(r"C:\a\chrome.exe"))]);
+        let second = DockApp { launch: Some(Launch::Exe { path: PathBuf::from(r"C:\a\chrome.exe"), args: "--profile-directory=\"Profile 1\"".into() }), ..dock_app("Chrome", "chrome.profile1", None, false) };
+        assert_eq!(f.find(&second), None, "another app of the same program");
+        assert!(f.pin(&second));
+        assert_eq!(f.pins[1].aumid.as_deref(), Some("chrome.profile1"), "the window's own id goes on the pin");
+        assert_eq!(f.find(&second), Some(1));
+        // a window that names itself at run time with no id on the pin is still found by its program
+        let mut g = PinFile::default();
+        g.seed(&[pinned("Chrome", None, Some(r"C:\a\chrome.exe"))]);
+        assert_eq!(g.find(&dock_app("x", "some.id", chrome(), true)), Some(0));
     }
 
     #[test]
