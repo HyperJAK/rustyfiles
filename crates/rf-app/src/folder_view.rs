@@ -11800,6 +11800,7 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewFolder, window, cx| this.create_new(true, window, cx)))
+            .on_action(cx.listener(|this, _: &NewFolders, window, cx| this.create_new_folders(window, cx)))
             .on_action(cx.listener(|this, _: &NewTextFile, window, cx| this.create_new(false, window, cx)))
             .on_action(cx.listener(|this, _: &DownloadFromLink, window, cx| this.download_from_link(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| this.copy_path(cx)))

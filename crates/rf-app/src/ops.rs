@@ -949,6 +949,18 @@ impl FolderView {
     }
 
     /// New folder or text file in a folder of the file system (or an archive, or an FTP server), then its rename box.
+    /// Several folders, one name a line (issue 2428): only in a folder on a disk (not a device, an archive or an FTP server).
+    pub fn create_new_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_read_only(cx) {
+            return;
+        }
+        let Some(dir) = self.current_dir() else { return };
+        if rf_win::ftp::is_ftp(&dir) || crate::archive_view::split(&dir).is_some() {
+            return;
+        }
+        crate::new_folders::show(dir, cx.entity().downgrade(), window, cx);
+    }
+
     pub fn create_new_here(&mut self, folder: bool, cx: &mut Context<Self>) {
         if self.shell_read_only(cx) {
             return;

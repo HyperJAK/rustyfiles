@@ -1384,7 +1384,12 @@ impl FolderView {
 }
 
 fn own_new_items(me: &Me) -> Vec<Item> {
-    vec![own_new_folder(me), own_new_text(me)]
+    vec![own_new_folder(me), own_new_folders(me), own_new_text(me)]
+}
+
+/// (issue 2428: several folders at once, one name a line)
+fn own_new_folders(me: &Me) -> Item {
+    Item::action(t!("Birden çok klasör…"), MenuIcon::Lucide(L::FolderPlus), act(me, |v, w, cx| v.create_new_folders(w, cx)))
 }
 
 fn own_new_folder(me: &Me) -> Item {
@@ -2908,7 +2913,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
                 .filter(|c| !c.separator && !c.verb.eq_ignore_ascii_case("NewFolder") && !c.verb.eq_ignore_ascii_case(".txt"))
                 .collect();
             let link = rest.iter().position(|c| c.verb.eq_ignore_ascii_case("NewLink")).map(|i| rest.remove(i));
-            let mut items = vec![own_new_folder(me)];
+            let mut items = vec![own_new_folder(me), own_new_folders(me)];
             if let Some(link) = link {
                 items.extend(to_items(me, session, std::slice::from_ref(&link), cx));
             }

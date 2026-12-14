@@ -3433,5 +3433,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sürücüyü iyileştir ve birleştir…", "Optimize and defragment drive…"),
     ("Yapıştırmayı Windows yapsın", "Let Windows do the paste"),
     ("Ctrl+V ile yapıştırma Dosya Gezgini'nin yaptığı gibi Windows'a bırakılır; TeraCopy gibi kopyalama programları onu üstlenebilir. İlerleme Durum Merkezi'nde görünmez.", "A paste with Ctrl+V is left to Windows, as File Explorer does it, so copy programs such as TeraCopy can take it over. Its progress is not shown in the Status Center."),
+    ("Birden çok klasör…", "Several folders…"),
+    ("Birden çok klasör oluştur", "Create several folders"),
+    ("Her satıra bir klasör adı yazın.", "Type one folder name on each line."),
 ];
 
