@@ -3568,5 +3568,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.", "When on, the middle island is as thin as the side islands even with no maximized window; it grows back when the pointer comes near."),
     // The touch keyboard's button in the control centre (issue 2418)
     ("Dokunmatik klavye", "Touch keyboard"),
+    ("Simgelerdeki uyarılar büyük olsun", "Large badges on the icons"),
+    ("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.", "When on, an app that asks for attention shows a large red badge over its icon's corner instead of the small dot, and the badge the app puts on its icon moves to the top-right corner."),
 ];
 

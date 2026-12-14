@@ -2054,6 +2054,9 @@ pub struct Settings {
     /// The badges programs put on their taskbar buttons (a chat's unread count) are shown on their icons in the dock (off; issue 705).
     /// They come through the tray host (`rf_win::dock::badges`), so only while it runs.
     pub dock_app_badges: bool,
+    /// An app's call for attention is a large red badge at its icon's top-right corner, overlapping it as macOS' dock badge does, and the
+    /// badge an app puts on its taskbar button moves there too (off: the small dot and the taskbar's bottom-right place; issue 2517).
+    pub dock_large_badges: bool,
     /// The dock's springs swing a little past their target and back (off): the icons' growth as the pointer comes in, an icon's
     /// slide into its new place.
     pub dock_lively: bool,
@@ -2651,6 +2654,7 @@ impl Default for Settings {
             dock_switcher_glass: true,
             dock_switcher_over_fullscreen: false,
             dock_app_badges: false,
+            dock_large_badges: false,
             dock_lively: false,
             dock_lock_icons: false,
             dock_corner_radius: 24,

@@ -1331,6 +1331,18 @@ fn screen_center_x(glass_left: i32, x: f32, w: f32, unit: f32) -> f32 {
 }
 
 /// The left and right edge on the screen (device px) of an item that stands `x` from the glass's left edge and is `w` wide at rest.
+/// The dot on an app that asks for attention, on an icon `side` units wide: its diameter and how far it stands out past the icon's
+/// top-right corner. The small dot is `share` of the side, cut to `small`, `small_out` past the corner; the large one (issue 2517) is macOS' dock badge, about 40 %
+/// of the icon, standing a quarter of itself out of the corner. Pure.
+fn attention_badge(side: f32, large: bool, small: (f32, f32), share: f32, small_out: f32) -> (f32, f32) {
+    if large {
+        let r = (side * 0.4).clamp(12.0, 26.0);
+        (r, r * 0.25)
+    } else {
+        ((side * share).clamp(small.0, small.1), small_out)
+    }
+}
+
 /// The app or place whose slot lies above `point` when the point is in the strip under the glass (`glass`, `slots` and `point` in the
 /// window's units along the dock's edge). `None` on the glass itself, between items, or over the separator. Pure.
 fn strip_item(glass: [f32; 4], slots: &[(f32, f32)], items: &[DockItem], point: (f32, f32)) -> Option<usize> {
@@ -1560,6 +1572,8 @@ impl Render for MiddleIsland {
         };
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = !titles && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
+        // (issue 2517: macOS' badge, large at the icon's top-right corner, in place of the small dot)
+        let large_badges = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_large_badges);
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
         let pic = if titles {
             // (the thin glass, as `thin::picture` lays it at the thin end, with the buttons where the layout put them)
@@ -1763,10 +1777,13 @@ impl Render for MiddleIsland {
                         .w(u(icon_side))
                         .h(u(icon_side))
                         .child(picture)
-                        .when_some(badge, |d, (img, side)| d.child(gpui_kit::img(img).absolute().bottom(u(-1.0)).right(u(-1.0)).size(u(side))))
+                        .when_some(badge, |d, (img, side)| {
+                            let at = gpui_kit::img(img).absolute().right(u(-1.0)).size(u(side));
+                            d.child(if large_badges { at.top(u(-side * 0.25)) } else { at.bottom(u(-1.0)) })
+                        })
                         .when(wants, |d| {
-                            let r = (icon_side * 0.34).clamp(6.0, 9.0);
-                            d.child(div().absolute().top(u(-1.0)).right(u(-1.0)).size(u(r)).rounded_full().bg(look::attention_dot().hsla()).border(u(1.0)).border_color(gpui::hsla(0., 0., 1., 0.9)))
+                            let (r, out) = attention_badge(icon_side, large_badges, (6.0, 9.0), 0.34, 1.0);
+                            d.child(div().absolute().top(u(-out)).right(u(-out)).size(u(r)).rounded_full().bg(look::attention_dot().hsla()).border(u(1.0)).border_color(gpui::hsla(0., 0., 1., 0.9)))
                         });
                     let hover_bg = pal.hover_fill().hsla();
                     div()
@@ -1948,14 +1965,17 @@ impl Render for MiddleIsland {
                                     .child(div().mt(u(w * 0.03)).w(u(bar)).h(u(w * 0.05)).rounded_full().bg(track).child(div().h_full().w(u(bar * fill)).rounded_full().bg(ink))),
                             )
                         })
-                        .when_some(badge, |d, (img, side)| d.child(gpui_kit::img(img).absolute().bottom(u(0.0)).right(u(0.0)).size(u(side))))
+                        .when_some(badge, |d, (img, side)| {
+                            let at = gpui_kit::img(img).absolute().right(u(0.0)).size(u(side));
+                            d.child(if large_badges { at.top(u(-side * 0.25)) } else { at.bottom(u(0.0)) })
+                        })
                         .when(wants, |d| {
-                            let r = (w * 0.26).clamp(7.0, 14.0);
+                            let (r, out) = attention_badge(w, large_badges, (7.0, 14.0), 0.26, 0.0);
                             d.child(
                                 div()
                                     .absolute()
-                                    .top(u(0.0))
-                                    .right(u(0.0))
+                                    .top(u(-out))
+                                    .right(u(-out))
                                     .size(u(r))
                                     .rounded_full()
                                     .bg(look::attention_dot().hsla())
@@ -2181,6 +2201,17 @@ mod tests {
     use super::format_task_title;
     use super::nth_app;
     use super::take_idle_pins;
+
+    #[test]
+    fn the_large_attention_badge_is_macos_sized_and_stands_out_of_the_corner() {
+        // (issue 2517) off: the dots as they were
+        assert_eq!(super::attention_badge(44.0, false, (6.0, 9.0), 0.34, 1.0), (9.0, 1.0));
+        assert_eq!(super::attention_badge(44.0, false, (7.0, 14.0), 0.26, 0.0), (44.0 * 0.26, 0.0));
+        // on: 40 % of the icon, a quarter of it past the corner, never smaller than a readable dot
+        let (r, out) = super::attention_badge(44.0, true, (6.0, 9.0), 0.34, 1.0);
+        assert!((r - 17.6).abs() < 0.01 && (out - 4.4).abs() < 0.01);
+        assert_eq!(super::attention_badge(20.0, true, (6.0, 9.0), 0.34, 1.0).0, 12.0);
+    }
 
     #[test]
     fn the_strip_under_the_glass_belongs_to_the_item_above_it() {
