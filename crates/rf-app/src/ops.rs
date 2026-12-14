@@ -1845,6 +1845,30 @@ impl FolderView {
         .detach();
     }
 
+    /// Open with › "Choose a program and remember it…": a program picked in a file dialog opens the selection and is kept for the file's
+    /// type, as the first rows of "Open with" from then on (issue 826: a program chosen through Windows' "Choose another app" was not
+    /// offered again, and Windows' dialog does not say which one was chosen). It lands in Settings › File types, where it can be
+    /// taken off again; a double click keeps doing what it did.
+    pub fn open_with_kept_program(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first) = self.selection_paths().into_iter().next() else { return };
+        let Some(ext) = rf_core::openrules::ext_of(&first) else { return };
+        let (tx, rx) = oneshot::channel::<Option<PathBuf>>();
+        let (title, programs, all) = (t!("Program seçin"), t!("Programlar"), t!("Tüm dosyalar"));
+        rf_win::sta::run(move |owner| {
+            let _ = tx.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::File { filters: &[(programs, "*.exe;*.bat;*.cmd;*.com;*.lnk"), (all, "*.*")] }));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(path)) = rx.await else { return };
+            let program = path.to_string_lossy().into_owned();
+            let _ = this.update_in(cx, |v, window, cx| {
+                let kept = program.clone();
+                crate::settings::update(cx, move |s| rf_core::openrules::remember_program(&mut s.open_rules, &ext, &kept));
+                v.open_selection_in(program, window, cx);
+            });
+        })
+        .detach();
+    }
+
     pub fn open_with(&self) {
         if let Some(p) = self.selection_paths().into_iter().next() {
             rf_win::sta::run(move |_| {

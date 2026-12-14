@@ -2913,8 +2913,15 @@ fn open_with_items(me: &Me, session: u64, children: Vec<ShellItem>, cx: &mut App
     let label = v[at].label.clone();
     let rest: Vec<ShellItem> = v.into_iter().enumerate().filter(|(i, _)| *i != at).map(|(_, c)| c).collect();
     let mut items = to_items(me, session, &rest, cx);
-    items.insert(at.min(items.len()), Item::action(label, icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    let at = at.min(items.len());
+    items.insert(at, Item::action(label, icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    items.insert(at + 1, keep_program_item(me));
     items
+}
+
+/// Open with › "Choose a program and remember it…" (issue 826): the program chosen is offered for the type from then on.
+fn keep_program_item(me: &Me) -> Item {
+    Item::action(t!("Bir program seç ve hatırla…"), icon(L::SquarePlus), act(me, |v, w, cx| v.open_with_kept_program(w, cx)))
 }
 
 fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: bool, send_to_names: &[String], cx: &mut App) -> (Pending, Pending, Pending) {
@@ -2946,7 +2953,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
 
     let open_with = match open_with {
         Some(v) => Pending::Ready(Rc::new(open_with_items(me, session, v, cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with()))])),
+        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())), keep_program_item(me)])),
     };
     let new = match new.filter(|_| background) {
         Some(v) => {
