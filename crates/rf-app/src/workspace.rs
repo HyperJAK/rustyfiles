@@ -7337,6 +7337,11 @@ impl Workspace {
         let shell_icon = if windows_icons {
             let icon_px = if rail { 18 } else { 16 } + icon_extra as u32;
             match &target {
+                // Windows 11's own picture of its Home, the coloured house beside This PC's, as in File Explorer; the plain glyph was
+                // the only flat icon among the shell's pictures (issue 2367). Windows 10 has no Home folder: the glyph stays there.
+                Location::Home if rf_win::osver::build() >= 22000 => self.images.update(cx, |images, cx| {
+                    images.shell_icon_ui("::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", icon_px, cx)
+                }),
                 Location::Home => None,
                 Location::RecycleBin => {
                     let state = crate::places::recycle_icon_state(self.places.read(cx).recycle_full);
