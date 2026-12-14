@@ -185,12 +185,13 @@ impl RightIsland {
                         .unwrap_or(0.0);
                     if (requested - me.overlay_extra).abs() > 0.5 {
                         me.overlay_extra = requested;
-                        let width = me.wanted_width(cx);
-                        if (width - me.reported).abs() > 0.5
-                            && super::host::set_width(mon, Kind::Right, width, cx)
-                        {
-                            me.reported = width;
-                        }
+                        cx.notify();
+                    }
+                    let width = me.wanted_width(cx);
+                    if (width - me.reported).abs() > 0.5
+                        && super::host::set_width(mon, Kind::Right, width, cx)
+                    {
+                        me.reported = width;
                         cx.notify();
                     }
                 }).is_ok();
