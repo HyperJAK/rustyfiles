@@ -4780,6 +4780,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 s.archives_open_in = v
             }),
         ));
+        // issues 1645, 1649: an .iso is a disk to install from more often than an archive to look into
+        v.push(card(
+            p,
+            L::Disc3,
+            t!("Disk kalıplarını sürücü olarak bağla"),
+            Some(t!("Bir .iso dosyasına çift tıklamak onu Dosya Gezgini gibi bir sürücü olarak bağlar; içindeki kurulum programları eksiksiz çalışır")),
+            sw("mount-images", p, s.mount_disk_images, |s, v| s.mount_disk_images = v),
+        ));
     }
     {
         use crate::settings::QuickCompress as Q;

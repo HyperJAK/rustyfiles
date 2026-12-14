@@ -3426,6 +3426,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kendi seçenekleri olsa da rustyfiles'ın penceresini alan programlar", "Programs that get rustyfiles' window even with options of their own"),
     ("Programın Aç / Kaydet penceresine eklediği seçenekler (bir onay kutusu, bir liste) gösterilmez; programın verdiği değerlerde kalır.", "The options the program adds to its Open / Save window (a check box, a list) are not shown; they keep the values the program gave them."),
     ("Bu programda rustyfiles'ın Aç / Kaydet penceresi açılır, programın kendi seçenekleri olsa da.", "rustyfiles' Open / Save window opens in this program, even with the program's own options."),
+    ("Disk kalıplarını sürücü olarak bağla", "Mount disk images as drives"),
+    ("Bir .iso dosyasına çift tıklamak onu Dosya Gezgini gibi bir sürücü olarak bağlar; içindeki kurulum programları eksiksiz çalışır", "A double click on an .iso file mounts it as a drive, as File Explorer does; the setup programs in it run with all their files"),
     ("Düzenle", "Edit"),
     ("Üzerine yaz", "Overwrite"),
     ("Kaydedilmemiş değişiklikler", "Unsaved changes"),

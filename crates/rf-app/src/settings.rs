@@ -1716,6 +1716,10 @@ pub struct Settings {
     /// Where an archive opened like a folder goes (Discord, 2026-11-20: "an option/toggle to make zips open separately from the
     /// normal window").
     pub archives_open_in: ArchiveOpen,
+    /// A double click on a disk image (.iso) mounts it as a drive, as File Explorer does, instead of opening it like a folder
+    /// (issues 1645, 1649: a game's installer inside an .iso said its files were damaged when it was started from the folder view,
+    /// which extracts only the one file). Off by default; Mount in the right-click menu works either way.
+    pub mount_disk_images: bool,
     /// What a click on "Sıkıştır" in the right-click menu does: compress at once in this format, or (`Menu`) only open its submenu.
     pub quick_compress: QuickCompress,
     /// The "Create archive" dialog's last format, level and part size, which the next one opens with.
@@ -2429,6 +2433,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            mount_disk_images: false,
             quick_compress: QuickCompress::Zip,
             archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
