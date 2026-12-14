@@ -5785,6 +5785,19 @@ impl FolderView {
                 let size = im.size(0);
                 let (iw, ih) = ((size.width.0 as f32).max(1.0), (size.height.0 as f32).max(1.0));
                 let (fw, fh) = if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) };
+                // A picture with fewer pixels than its box was stretched over it, blurred (issue 2542): with the setting on it keeps
+                // its own size, centred. Pictures only: an icon handed back in a picture's place stays the tile's size. The shell
+                // hands a thumbnail back at the size asked or bigger, so one that comes smaller is the picture's own size.
+                let small = is_thumb
+                    && cat == Category::Image
+                    && cx.global::<crate::settings::Settings>().small_pictures_actual_size
+                    && (iw.max(ih) as u32) < box_px;
+                let (fw, fh) = if small {
+                    let scale = window.scale_factor().max(0.1);
+                    (px(iw / scale), px(ih / scale))
+                } else {
+                    (fw, fh)
+                };
                 (img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb, |i| i.rounded(px(4.))).into_any_element(), visual_px, (fw, fh))
             }
             None => (

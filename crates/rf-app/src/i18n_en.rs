@@ -3496,5 +3496,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kaydedilmemiş değişiklikler kaybolacak. Başka dosyaya geçilsin mi?", "Unsaved changes will be lost. Switch to another file?"),
     ("Dosya değişti", "File changed on disk"),
     ("Bu dosya siz düzenlerken diskte değişti. Kaydederseniz diskteki hâliyle üzerine yazılmış olur. Yine de kaydedilsin mi?", "This file changed on disk while you were editing. Saving overwrites the version on disk. Save anyway?"),
+    // Small pictures at their own size (issue 2542)
+    ("Küçük resimleri büyütme", "Don't enlarge small pictures"),
+    ("Kutusundan küçük bir resim kendi boyutunda, ortada gösterilir", "A picture smaller than its tile is shown at its own size, centred"),
 ];
 

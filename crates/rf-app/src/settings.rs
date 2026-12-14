@@ -1540,6 +1540,9 @@ pub struct Settings {
     /// With thumbnails on, the List layout shows them too; off, its small rows keep the file type's icon while Tiles and Cards
     /// still show pictures (where an icon says more than a 16 px picture).
     pub list_thumbnails: bool,
+    /// A picture smaller than its tile is drawn at its own size, centred, instead of being stretched over the tile (issue 2542).
+    /// Off by default: tiles of icons and pictures then differ in size.
+    pub small_pictures_actual_size: bool,
     /// Until an item's own picture comes, Windows' icon for its type (a folder's, a file type's, a custom one) instead of ours;
     /// while Windows' icon is on its way, nothing (issue 695).
     pub windows_placeholder_icons: PlaceholderIconsPref,
@@ -2388,6 +2391,7 @@ impl Default for Settings {
             show_dot_files: true,
             show_thumbnails: true,
             list_thumbnails: true,
+            small_pictures_actual_size: false,
             windows_placeholder_icons: PlaceholderIconsPref::Off,
             windows_preview_icons: None,
             bookmarks_bar: false,

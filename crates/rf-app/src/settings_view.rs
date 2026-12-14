@@ -4595,6 +4595,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(p, L::Image, t!("Küçük resimleri göster"), None, sw("thumbs", p, s.show_thumbnails, |s, v| s.show_thumbnails = v)));
     if s.show_thumbnails {
         v.push(card(p, L::List, t!("Liste düzeninde de küçük resim göster"), None, sw("thumbs-list", p, s.list_thumbnails, |s, v| s.list_thumbnails = v)));
+        // (issue 2542)
+        v.push(card(
+            p,
+            L::Image,
+            t!("Küçük resimleri büyütme"),
+            Some(t!("Kutusundan küçük bir resim kendi boyutunda, ortada gösterilir")),
+            sw("thumbs-actual-size", p, s.small_pictures_actual_size, |s, v| s.small_pictures_actual_size = v),
+        ));
     }
     let placeholder_choices = || {
         vec![
