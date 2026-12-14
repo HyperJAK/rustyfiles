@@ -733,6 +733,11 @@ pub(super) fn middle_islands(cx: &App) -> Vec<(MonId, Entity<MiddleIsland>)> {
 }
 
 /// Whether a full-screen application is in front on the ACTIVE monitor (its islands are hidden): what the panels and the pop-ups ask.
+/// Whether the active monitor's dock is sliding up or away (auto-hide's slide): its islands are not at their places yet.
+pub fn is_sliding(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.active_dock().sliding)
+}
+
 pub fn is_fullscreen(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.active_dock().fullscreen)
 }
