@@ -23,7 +23,7 @@ distinct from a missing property. Consumers subtract one after reading it.
 The glass rectangle is relative to the island's client area, not the larger
 outer window rectangle.
 
-The HWND is the visible right island itself. A consumer can create a
+The primary marker lets a consumer choose the home dock when several displays have RustyFiles islands. The HWND is the visible right island itself. A consumer can create a
 non-activating child overlay and position it within the published glass
 rectangle. The overlay should not take focus, should not intercept pointer
 input, and should not assume the HWND survives a dock restart or display
