@@ -6965,7 +6965,7 @@ impl Workspace {
         // (the current folder must stay visible). Widths are estimated from text length.
         let measured = self.crumb_room.get();
         let budget = if measured > 0. { measured + 30. } else { self.viewport_w - 260. - 4. * 36. - 9. * 36. - 90. };
-        let est = |l: &str| l.chars().count() as f32 * 7.4 + 30.;
+        let est = |l: &str| crumb_text_w(l) + 30.;
         let mut crumbs = crumbs;
         let mut hidden: Option<Location> = None;
         while crumbs.len() > 2 && crumbs.iter().map(|(l, _)| est(l)).sum::<f32>() + 60. > budget {
@@ -9516,6 +9516,20 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
 
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]
 /// The address bar's crumbs: one per folder of `path`, named as Explorer names them, or with `real` as on the disk (issue 442).
+/// About how wide a part of the path is drawn at the address bar's text size. A Chinese, Japanese or Korean letter is about twice
+/// as wide as a Latin one: counted as one, a path of such names was thought to fit, its earlier parts were not folded into "…" and
+/// the open folder's name was the part cut off at the right (issue 895).
+fn crumb_text_w(label: &str) -> f32 {
+    label.chars().map(|c| if wide_char(c) { 14.0 } else { 7.4 }).sum()
+}
+
+/// Whether `c` is one of the letters East Asian scripts draw a full square wide (the main CJK, kana, Hangul and full-width blocks).
+fn wide_char(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xA000..=0xA4CF | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x20000..=0x3FFFD)
+}
+
 fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     // A server without a share (`\\synology`) is no UNC prefix to Rust: its parts are a root and a name, and rebuilt from them
     // the crumb led to `\synology`, which a pin then kept (discussion 737). It is one crumb, the server itself.
@@ -10999,6 +11013,13 @@ mod tests {
         assert_eq!(vertical_tabs_width(9999.0, false), VTAB_MAX_W);
         // a collapsed column is the narrow strip whatever width it had
         assert_eq!(vertical_tabs_width(200.0, true), VTAB_COLLAPSED_W);
+    }
+
+    #[test]
+    fn a_chinese_name_counts_wider_than_a_latin_one_of_as_many_letters() {
+        assert!(super::crumb_text_w("项目文件夹") > super::crumb_text_w("abcde") * 1.8);
+        assert_eq!(super::crumb_text_w("abc"), super::crumb_text_w("xyz"));
+        assert!(super::wide_char('の') && super::wide_char('한') && !super::wide_char('é'));
     }
 
     #[test]
