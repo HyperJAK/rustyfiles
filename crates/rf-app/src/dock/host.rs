@@ -874,6 +874,7 @@ struct Job {
     parts: Option<Vec<hit::Part>>,
     /// The right island's visible glass, relative to its client area.
     overlay_glass: Option<[f32; 4]>,
+    overlay_primary: Option<bool>,
 }
 
 /// The pieces of a window that take the pointer when nothing sticks out of the glass: the glass itself.
@@ -944,16 +945,16 @@ pub fn set_side_squeeze(mon: MonId, sq: &Squeeze, cx: &mut App) {
         .filter(|p| p.kind != Kind::Middle)
         .map(|p| {
             let pl = geo.placement(p.kind);
-            (p.hwnd, p.glass.clone(), lowered_on_edge(pl.glass_in_window(), drop, edge), side_parts(&pl, geo.side_unit, drop, edge), p.kind == Kind::Right)
+            (p.hwnd, p.glass.clone(), lowered_on_edge(pl.glass_in_window(), drop, edge), side_parts(&pl, geo.side_unit, drop, edge), p.kind == Kind::Right, dock.id.is_home())
         })
         .collect();
     let (left, right) = (dock.left.clone(), dock.right.clone());
     cx.spawn(async move |cx| {
-        for (hwnd, glass, shape, parts, is_right) in jobs {
+        for (hwnd, glass, shape, parts, is_right, primary) in jobs {
             hit::set_region(hwnd, &parts);
             glass.borrow_mut().set_shape(shape);
             if is_right {
-                island::publish_overlay_host(hwnd, shape);
+                island::publish_overlay_host(hwnd, shape, primary);
             }
         }
         // the views are laid out in the glass as it is now (`insets_on`): they draw again
@@ -1008,6 +1009,7 @@ pub fn request_layout(cx: &mut App) {
                     window: pl.window,
                     parts: own.then(|| side_parts(&pl, geo.side_unit, drop, edge)),
                     overlay_glass: (p.kind == Kind::Right).then(|| lowered_on_edge(pl.glass_in_window(), drop, edge)),
+                    overlay_primary: (p.kind == Kind::Right).then_some(dock.id.is_home()),
                 });
             }
             dock.region = None;
@@ -1017,7 +1019,7 @@ pub fn request_layout(cx: &mut App) {
         for j in jobs {
             island::place(j.hwnd, j.window);
             if let Some(glass) = j.overlay_glass {
-                island::publish_overlay_host(j.hwnd, glass);
+                island::publish_overlay_host(j.hwnd, glass, j.overlay_primary.unwrap_or(false));
             }
             if let Some(parts) = &j.parts {
                 hit::set_region(j.hwnd, parts);
@@ -1736,6 +1738,7 @@ fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
                     window: pl.window,
                     parts: Some(rest_parts(&pl, unit)),
                     overlay_glass: (p.kind == Kind::Right).then(|| pl.glass_in_window()),
+                    overlay_primary: (p.kind == Kind::Right).then_some(dock.id.is_home()),
                 },
                 glass: p.glass.clone(),
                 unit,
@@ -1752,7 +1755,7 @@ fn start_windows(setup: Vec<Setup>, dark: bool) {
         }
         island::place(s.job.hwnd, s.job.window);
         if let Some(glass) = s.job.overlay_glass {
-            island::publish_overlay_host(s.job.hwnd, glass);
+            island::publish_overlay_host(s.job.hwnd, glass, s.job.overlay_primary.unwrap_or(false));
         }
         if let Some(parts) = &s.job.parts {
             hit::set_region(s.job.hwnd, parts);
