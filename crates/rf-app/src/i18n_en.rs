@@ -3485,5 +3485,8 @@ pub const EN: &[(&str, &str)] = &[
     ("This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved.", "This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved."),
     ("Kullanıcı adı", "User name"),
     ("Kullanıcı adı boş olamaz", "The user name cannot be empty"),
+    // DirectLook: PDF pages without the dark frame (issue 1838)
+    ("PDF sayfalarını çerçevesiz göster", "Show PDF pages without the frame"),
+    ("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz", "The pages fill the window, with no dark margin around them"),
 ];
 

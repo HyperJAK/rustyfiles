@@ -5830,6 +5830,8 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::List, t!("Metinde satır numaraları"), Some(t!("Önizlemede Alt+L")), lsw("look-lines", p, l.look_text_line_numbers, |s, v| s.look_text_line_numbers = v)),
         card(p, L::TextAlignJustify, t!("Metinde sözcük kaydırma"), Some(t!("Önizlemede Alt+Z")), lsw("look-wrap", p, l.look_text_wrap, |s, v| s.look_text_wrap = v)),
         card(p, L::Pencil, t!("Önizlemede düzenleme"), Some(t!("Yalnız Markdown ve düz metin")), lsw("look-edit", p, l.look_edit_enabled, |s, v| s.look_edit_enabled = v)),
+        // (issue 1838: the dark margin around PDF pages)
+        card(p, L::FileText, t!("PDF sayfalarını çerçevesiz göster"), Some(t!("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz")), lsw("look-pdf-no-frame", p, l.look_pdf_no_frame, |s, v| s.look_pdf_no_frame = v)),
     ]);
     // text font and size
     let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };

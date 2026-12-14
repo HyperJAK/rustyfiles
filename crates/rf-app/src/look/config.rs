@@ -46,6 +46,8 @@ pub struct LookSettings {
     pub look_text_wrap: bool,
     /// Önizlemede Markdown ve düz metin düzenleme (issue 2205); varsayılan olarak kapalı.
     pub look_edit_enabled: bool,
+    /// PDF pages fill the window, without the dark margin around them (issue 1838); off by default.
+    pub look_pdf_no_frame: bool,
     pub look_text_detect_format: bool,
     pub look_text_font: String,
     pub look_text_font_size: f32,
@@ -79,6 +81,7 @@ impl Default for LookSettings {
             look_text_line_numbers: true,
             look_text_wrap: true,
             look_edit_enabled: false,
+            look_pdf_no_frame: false,
             look_text_detect_format: true,
             look_text_font: String::new(),
             look_text_font_size: 14.0,

@@ -25,6 +25,12 @@ const WIDTH_STEP: f32 = 128.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
 
+/// The margin around the pages and the gap between them: none and a hairline when Settings › DirectLook asks for pages without the
+/// dark frame (issue 1838: "only PDF has a big black border", every other file fills its window).
+fn margins(cx: &App) -> (f32, f32) {
+    if cx.try_global::<crate::look::config::LookSettings>().is_some_and(|s| s.look_pdf_no_frame) { (0., 2.) } else { (PAD, GAP) }
+}
+
 enum Out {
     Page { page: u32, width: u32, img: Bgra },
     /// The real sizes of pages `from..` (until then they are assumed to be the first page's).
@@ -103,7 +109,8 @@ impl Viewer for PdfViewer {
             n => format!("{n} {}: {name}", t!("sayfa")),
         };
         // the window takes the first page's shape, a bit wider for the margins
-        let mut p = Prepared::new((first.0 + 2.0 * PAD, first.1 + 2.0 * PAD), title);
+        let pad = margins(cx).0;
+        let mut p = Prepared::new((first.0 + 2.0 * pad, first.1 + 2.0 * pad), title);
         p.fit_ratio = 0.85;
         p.theme = Some(ThemeChoice::Dark);
         p.drag_by_body = false;
@@ -253,9 +260,10 @@ impl PdfView {
         }
     }
 
-    fn render_page(&mut self, ix: usize, window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(&(pw, ph)) = self.sizes.get(ix) else { return div().into_any_element() };
-        let avail = (f32::from(window.bounds().size.width) - 2.0 * PAD).max(100.0);
+        let (pad, gap) = margins(cx);
+        let avail = (f32::from(window.bounds().size.width) - 2.0 * pad).max(100.0);
         // shown at the window's width, never larger than 2x the page's own size
         let w = avail.min(pw * 2.0);
         let h = w * ph / pw.max(1.0);
@@ -271,8 +279,8 @@ impl PdfView {
             .w_full()
             .flex()
             .justify_center()
-            .pt(px(if ix == 0 { PAD } else { 0. }))
-            .pb(px(if ix + 1 == self.sizes.len() { PAD } else { GAP }))
+            .pt(px(if ix == 0 { pad } else { 0. }))
+            .pb(px(if ix + 1 == self.sizes.len() { pad } else { gap }))
             .child(
                 div()
                     .w(px(w))
