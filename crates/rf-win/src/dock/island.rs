@@ -363,9 +363,11 @@ pub fn clear_overlay_slot(hwnd: isize) {
 
 /// Removes the third-party overlay properties before an island is closed.
 pub fn clear_overlay_host(hwnd: isize) {
+    clear_overlay_slot(hwnd);
     let h = hwnd_of(hwnd);
     unsafe {
         for name in [
+            w!("RustyFiles.Dock.OverlayRequestWidth"),
             w!("RustyFiles.Dock.OverlayHostVersion"),
             w!("RustyFiles.Dock.RightIsland"),
             w!("RustyFiles.Dock.Primary"),
