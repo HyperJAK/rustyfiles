@@ -218,7 +218,7 @@ mod tests {
 /// text input host runs). Microsoft did not publish it; its one method is in its only slot after `IUnknown`'s three.
 #[windows::core::interface("37c994e7-432b-4834-a2f7-dce1f13b834b")]
 unsafe trait ITipInvocation: windows::core::IUnknown {
-    fn Toggle(&self, hwnd: windows::Win32::Foundation::HWND) -> windows::core::HRESULT;
+    fn toggle(&self, hwnd: windows::Win32::Foundation::HWND) -> windows::core::HRESULT;
 }
 
 /// The class that answers for [`ITipInvocation`] (`UIHostNoLaunch`).
@@ -239,7 +239,7 @@ pub fn toggle_touch_keyboard() {
             let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let tip: windows::core::Result<ITipInvocation> = CoCreateInstance(&TIP_INVOCATION, None, CLSCTX_LOCAL_SERVER);
             let toggled = match tip {
-                Ok(tip) => tip.Toggle(GetDesktopWindow()).is_ok(),
+                Ok(tip) => tip.toggle(GetDesktopWindow()).is_ok(),
                 Err(_) => false,
             };
             if inited {
