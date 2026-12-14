@@ -2084,6 +2084,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Yeni sekmede açılan bir klasör başka bir sekmede açıksa yeni sekme açılmaz, o sekmeye geçilir")),
         sw("reuse-open-tab", p, s.reuse_open_tab, |s, v| s.reuse_open_tab = v),
     ));
+    // (issue 1723)
+    v.push(card(
+        p,
+        L::HardDrive,
+        t!("Ctrl+Shift+harf o sürücüyü açar"),
+        Some(t!("Ctrl+Shift+D, D: sürücüsünü açar. Sürücü varsa aynı tuşlardaki komutun yerine geçer")),
+        sw("drive-shortcuts", p, s.drive_shortcuts, |s, v| s.drive_shortcuts = v),
+    ));
     part_at(v.len(), Sub::ContextMenu);
     v.push(card(
         p,

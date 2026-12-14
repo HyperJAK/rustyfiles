@@ -1749,6 +1749,20 @@ mod search_history_tests {
 }
 
 /// The pages a window keeps in one tab: asked for again, the tab that shows them comes to the front (issues 281, 300, 1412).
+/// The drive letter Ctrl+Shift+letter asks for (Settings › "Ctrl+Shift+letter opens that drive", issue 1723); no Alt (Ctrl+Alt is
+/// AltGr, which types characters) and no Windows key.
+fn drive_shortcut_letter(k: &Keystroke) -> Option<char> {
+    let m = &k.modifiers;
+    if !m.control || !m.shift || m.alt || m.platform || m.function {
+        return None;
+    }
+    let mut chars = k.key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_uppercase()),
+        _ => None,
+    }
+}
+
 /// The same folder, as Windows compares paths: letters in either case, with or without a closing backslash (issue 1825).
 fn same_folder(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
@@ -1796,6 +1810,16 @@ mod duplicate_tab_tests {
 #[cfg(test)]
 mod same_folder_tests {
     use std::path::Path;
+
+    #[test]
+    fn ctrl_shift_and_a_letter_alone_name_a_drive() {
+        let k = |s: &str| gpui_kit::Keystroke::parse_with_os(s, gpui_kit::OperatingSystem::Windows).unwrap();
+        assert_eq!(super::drive_shortcut_letter(&k("ctrl-shift-d")), Some('D'));
+        assert_eq!(super::drive_shortcut_letter(&k("ctrl-d")), None);
+        assert_eq!(super::drive_shortcut_letter(&k("ctrl-alt-shift-d")), None, "AltGr");
+        assert_eq!(super::drive_shortcut_letter(&k("ctrl-shift-1")), None);
+        assert_eq!(super::drive_shortcut_letter(&k("ctrl-shift-f5")), None);
+    }
 
     #[test]
     fn case_and_a_closing_backslash_make_no_other_folder() {
@@ -10448,6 +10472,19 @@ impl Render for Workspace {
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
+            // Settings › "Ctrl+Shift+letter opens that drive" (issue 1723, as in xplorer2): before the shortcuts, so a drive that is
+            // there wins over a command on the same keys; a letter with no drive leaves the keys to their command
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                let Some(letter) = drive_shortcut_letter(&ev.keystroke) else { return };
+                if !cx.global::<crate::settings::Settings>().drive_shortcuts || crate::keymap_editor::capturing(cx).is_some() {
+                    return;
+                }
+                let Some(root) = this.places.read(cx).drives.iter().find(|d| d.letter.eq_ignore_ascii_case(&letter)).map(|d| d.root.clone()) else {
+                    return;
+                };
+                cx.stop_propagation();
+                this.active_view().update(cx, |v, cx| v.navigate(Location::Path(root), cx));
+            }))
             // (and on any click in the window: issue 80)
             .capture_any_mouse_down(|_, _, _| rf_win::dnd::sweep_drag_images())
             // A press on the title bar starts a text selection (the toolkit's selection listens to every press of the window), and

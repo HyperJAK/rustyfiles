@@ -1329,6 +1329,9 @@ pub struct Settings {
     /// A folder opened in a new tab (from the list, the sidebar, a bookmark or another program) goes to the tab that already shows
     /// it, if one does (issue 1825: "the tab bar fills up with duplicates of one folder"). Off by default: a new tab, as before.
     pub reuse_open_tab: bool,
+    /// Ctrl+Shift and a drive's letter opens that drive in the tab, as in xplorer2 (issue 1723). Off by default: those keys keep
+    /// their commands (Ctrl+Shift+C copies the path, +D splits the tab); with it on, a drive that is there wins over them.
+    pub drive_shortcuts: bool,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
     /// suggestion, 2026-11-18). Duplicating a tab keeps its folder either way.
     pub new_tab_opens: NewTabOpens,
@@ -2290,6 +2293,7 @@ impl Default for Settings {
             startup_pages: Vec::new(),
             focus_new_tab: false,
             reuse_open_tab: false,
+            drive_shortcuts: false,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,
