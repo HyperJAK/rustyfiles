@@ -2111,6 +2111,9 @@ pub struct Settings {
     pub dock_thin_when_maximized: bool,
     /// Keep a thin middle island thin under the pointer while a maximised window stands on its band (off; magnification still works).
     pub dock_keep_thin_on_hover: bool,
+    /// The middle island is thin all the time, with or without a maximised window, and grows back when the pointer comes near (off;
+    /// issue 2728: a user wanted the thin island always).
+    pub dock_always_thin: bool,
     /// Opt-in: contract the middle island horizontally while thin.
     pub dock_compact_when_thin: bool,
     /// In the One bar style at the bottom the middle island is a row of task buttons, a running app's with its window's title, that
@@ -2670,6 +2673,7 @@ impl Default for Settings {
             dock_gap_menu: false,
             dock_thin_when_maximized: true,
             dock_keep_thin_on_hover: false,
+            dock_always_thin: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,

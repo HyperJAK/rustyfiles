@@ -3563,5 +3563,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
     // Minimized windows fly to their icon on the dock (issue 2318)
     ("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.", "When on, Windows keeps its minimize and restore motion: a window flies toward its icon on the dock. When off, the motion is skipped."),
+    // The middle island thin all the time (issue 2728)
+    ("Orta ada her zaman ince kalsın", "Keep the middle island thin"),
+    ("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.", "When on, the middle island is as thin as the side islands even with no maximized window; it grows back when the pointer comes near."),
 ];
 
