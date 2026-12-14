@@ -2866,7 +2866,8 @@ impl Render for ScView {
         v_flex()
             .size_full()
             // (the Acrylic window is the surface; a Windows without it gets the plain fill)
-            .when(self.explorer_style, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
+            // (issue 1443: on Windows 10 the opaque window keeps square corners, so a rounded card left them white)
+            .when(self.explorer_style, |d| d.when(rf_win::osver::is_win11(), |d| d.rounded(theme::RADIUS)).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
             .when(!self.explorer_style, |d| {
                 let fill = match &self.glass {
                     Some(g) => Some(crate::glass_watch::panel_fill(p.dark, g.fallback())),
