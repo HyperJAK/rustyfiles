@@ -662,6 +662,9 @@ impl Render for DialogView {
             buttons = buttons.child(
                 div()
                     .id(("dlg-btn", ix))
+                    .role(Role::Button)
+                    .aria_label(b.label.clone())
+                    .when(keyed, |d| d.aria_active_descendant())
                     .relative()
                     .children(probe)
                     // the keyboard's button: a ring in the text's colour around it, outside its own fill
@@ -732,6 +735,11 @@ impl Render for DialogView {
         let (settled, keep_top) = (self.anchor.clone(), self.body.is_some());
         div()
             .id("dialog-layer")
+            // a screen reader reads the question and its buttons, not the window behind it (issue 2346: NVDA read what was under the
+            // message box)
+            .role(Role::AlertDialog)
+            .aria_label(self.title.clone())
+            .when_some(self.message.clone(), |d, m| d.aria_description(m))
             .absolute()
             .inset_0()
             .flex()
