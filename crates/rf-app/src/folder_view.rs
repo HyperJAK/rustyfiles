@@ -2799,8 +2799,10 @@ impl FolderView {
             return None;
         }
         let e = self.entries.get(ei as usize)?;
-        // links are left out: rustyfiles draws their arrow itself
-        if !e.link && !self.overlay_asked.contains(&e.name) {
+        // links are left out (rustyfiles draws their arrow itself), but a .lnk is asked: a shortcut to a program that needs
+        // administrator rights gets the shield (issue 2189), which `rf_win::overlays` decides without asking a .lnk's handlers
+        let lnk = e.name.len() > 4 && e.name.is_char_boundary(e.name.len() - 4) && e.name[e.name.len() - 4..].eq_ignore_ascii_case(".lnk");
+        if (!e.link || lnk) && !self.overlay_asked.contains(&e.name) {
             let name = e.name.clone();
             self.overlay_asked.insert(name.clone());
             self.overlay_want.push(name);
