@@ -23,6 +23,7 @@ Enumerate top-level windows and look for the following window properties:
 | `RustyFiles.Dock.SlotWidth` | Reserved overlay slot width, device pixels. |
 | `RustyFiles.Dock.SlotHeight` | Reserved overlay slot height, device pixels. |
 | `RustyFiles.Dock.OverlayRequestWidth` | Consumer's requested slot width in logical dock pixels, stored as width + 1. |
+| `RustyFiles.Dock.OverlayRequestHeartbeat` | Consumer's latest system tick count, stored as tick + 1. |
 
 Each value is stored as a pointer-sized integer in a Win32 window property.
 The stored integer is the represented value plus one, so a real zero is
@@ -34,7 +35,7 @@ The primary marker lets a consumer choose the home dock when several displays ha
 
 A consumer requests space by setting `RustyFiles.Dock.OverlayRequestWidth` to
 its requested logical width plus one. Requests are clamped to 512 logical
-pixels. RustyFiles polls the request and reserves a dedicated slot before
+pixels. RustyFiles polls the request and heartbeat and reserves a dedicated slot before
 the tray strip, status controls, clock and notification controls. When the
 request is zero or absent, the slot is removed and the dock returns to its
 normal width. The consumer must clear its request when it shuts down.
