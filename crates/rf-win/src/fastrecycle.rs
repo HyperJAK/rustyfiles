@@ -143,6 +143,49 @@ fn held_in(bin: &Path) -> Option<u64> {
     Some(total)
 }
 
+/// What [`held_in`] last found: (bin folder, the folder's last change time, bytes).
+static HELD: std::sync::Mutex<Option<(PathBuf, std::time::SystemTime, u64)>> = std::sync::Mutex::new(None);
+
+/// The bytes remembered for `bin` when the folder has not changed since (`changed`, its last change time).
+fn remembered(held: &Option<(PathBuf, std::time::SystemTime, u64)>, bin: &Path, changed: Option<std::time::SystemTime>) -> Option<u64> {
+    match (held, changed) {
+        (Some((dir, at, bytes)), Some(changed)) if dir == bin && *at == changed => Some(*bytes),
+        _ => None,
+    }
+}
+
+fn changed_at(bin: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(bin).and_then(|m| m.modified()).ok()
+}
+
+/// [`held_in`], read again only when the bin folder has changed since the last read.
+///
+/// WHY (issue 1841): sending two small files to the bin sometimes took 20 s. Before the first rename every `$I` record of the bin is
+/// opened and read for the bin's total; with a big bin, files not in the cache and a virus scanner that looks at each open, that is
+/// thousands of opens. The bin folder's change time moves whenever an item comes or goes, so an unchanged folder holds what it held.
+fn held_in_cached(bin: &Path) -> Option<u64> {
+    let changed = changed_at(bin);
+    if let Some(bytes) = remembered(&HELD.lock().unwrap_or_else(|e| e.into_inner()), bin, changed) {
+        return Some(bytes);
+    }
+    let started = std::time::Instant::now();
+    let bytes = held_in(bin)?;
+    if started.elapsed() > std::time::Duration::from_millis(500) {
+        log::info!("recycle: reading the bin's records took {:?}", started.elapsed());
+    }
+    if let Some(changed) = changed {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some((bin.to_path_buf(), changed, bytes));
+    }
+    Some(bytes)
+}
+
+/// After our own renames into `bin`: it holds `bytes` now (what it held and what was added), as of the folder's new change time.
+fn remember_held(bin: &Path, bytes: u64) {
+    if let Some(changed) = changed_at(bin) {
+        *HELD.lock().unwrap_or_else(|e| e.into_inner()) = Some((bin.to_path_buf(), changed, bytes));
+    }
+}
+
 /// Bytes already in the bin of the drive `root`.
 fn bin_size(root: &str) -> Option<u64> {
     use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
@@ -202,12 +245,14 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     // items leave the folder (Arke's Recycle Bin race, 2026-12-08: 20,000 files in 18 ms against our 27)
     let sizes: Vec<u64> = paths.iter().map(|p| size_of_parallel(p)).collect();
     let settings = crate::organize::bin_settings(Path::new(&root));
-    let Some(already) = held_in(&bin).or_else(|| bin_size(&root)) else { return all() };
+    let read = held_in_cached(&bin);
+    let Some(already) = read.or_else(|| bin_size(&root)) else { return all() };
     if !crate::organize::bin_accepts(settings, already + sizes.iter().sum::<u64>()) {
         return all();
     }
 
     let mut rest = Vec::new();
+    let mut added = 0u64;
     let deleted = now_filetime();
     let mut seed = deleted ^ (std::process::id() as u64).rotate_left(32);
     for (i, (p, &size)) in paths.iter().zip(&sizes).enumerate() {
@@ -220,6 +265,7 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
         let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
         match recycle_one(p, &original, size, deleted, &bin, &mut seed) {
             Some(r) => {
+                added += size;
                 notify_gone(p, r.is_dir);
                 tracker.results.lock().unwrap().push((p.clone(), r.path));
             }
@@ -228,6 +274,10 @@ pub fn recycle(paths: &[PathBuf], tracker: &Arc<Tracker>) -> Vec<PathBuf> {
     }
     (tracker.on_progress)(paths.len() as u32, (paths.len() - rest.len()) as u32, None);
     if rest.len() < paths.len() {
+        if read.is_some() {
+            // (records are the same size as Windows' own: what our renames added is what a fresh read would add)
+            remember_held(&bin, already + added);
+        }
         notify_bin();
     }
     rest
@@ -351,6 +401,20 @@ mod tests {
         assert_eq!(super::size_of_parallel(&tree), super::size_of(&tree));
         assert_eq!(super::size_of(&tree), 7 + (100 + 101 + 102 + 103 + 104) + 5 * 10);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue 1841: the bin's total is read again only when its folder changed, and only for the same folder.
+    #[test]
+    fn the_bins_total_is_kept_while_its_folder_is_unchanged() {
+        use std::path::{Path, PathBuf};
+        use std::time::{Duration, SystemTime};
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let held = Some((PathBuf::from(r"C:\$Recycle.Bin\S-1"), at, 42));
+        assert_eq!(super::remembered(&held, Path::new(r"C:\$Recycle.Bin\S-1"), Some(at)), Some(42));
+        assert_eq!(super::remembered(&held, Path::new(r"C:\$Recycle.Bin\S-1"), Some(at + Duration::from_secs(1))), None);
+        assert_eq!(super::remembered(&held, Path::new(r"D:\$Recycle.Bin\S-1"), Some(at)), None);
+        assert_eq!(super::remembered(&held, Path::new(r"C:\$Recycle.Bin\S-1"), None), None);
+        assert_eq!(super::remembered(&None, Path::new(r"C:\$Recycle.Bin\S-1"), Some(at)), None);
     }
 
     /// Issue 1442: the card said "moving to the Recycle Bin" while Windows asked to delete an item permanently.

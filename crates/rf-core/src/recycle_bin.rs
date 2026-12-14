@@ -12,6 +12,26 @@ pub fn key_of(parsing_path: &str) -> String {
     parsing_path.to_lowercase()
 }
 
+/// Splits a restore into rounds so that no round puts two items back at the same place: each item's round is how many items before
+/// it go back to the same original path (compared without case, as Windows does). Each round holds indexes into `originals`, in order.
+///
+/// WHY (issue 1708): two items of the bin restored together to the same path made the shell's engine ask about a clash between two of
+/// its own sources, and that question named them by their storage names (`$R...`). Restored one round after the other, the later
+/// item meets a file that is already there, the clash Windows' restore asks about with the item's own name.
+pub fn restore_rounds(originals: &[String]) -> Vec<Vec<usize>> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut rounds: Vec<Vec<usize>> = Vec::new();
+    for (i, path) in originals.iter().enumerate() {
+        let n = seen.entry(path.to_lowercase()).or_insert(0);
+        if rounds.len() <= *n {
+            rounds.push(Vec::new());
+        }
+        rounds[*n].push(i);
+        *n += 1;
+    }
+    rounds
+}
+
 /// The rows a command (restore, delete for good) applies to: the selected ones that are shown, in the order they are shown.
 /// A selected row the search filter hides is never acted on.
 pub fn command_targets(shown: &[usize], selected: &HashSet<usize>) -> Vec<usize> {
@@ -72,6 +92,20 @@ pub fn band_selection(shown: &[usize], base: &HashSet<usize>, top: f32, bottom: 
 /// Every shown row that is not selected, for "invert selection".
 pub fn inverted(shown: &[usize], selected: &HashSet<usize>) -> HashSet<usize> {
     shown.iter().copied().filter(|r| !selected.contains(r)).collect()
+}
+
+#[cfg(test)]
+mod restore_round_tests {
+    use super::restore_rounds;
+
+    /// Issue 1708: items going back to the same path are restored in separate rounds; the rest all go in the first.
+    #[test]
+    fn items_with_the_same_original_path_go_back_one_round_after_the_other() {
+        let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(restore_rounds(&p(&[r"C:\a\x.txt", r"C:\a\y.txt"])), vec![vec![0, 1]]);
+        assert_eq!(restore_rounds(&p(&[r"C:\a\x.txt", r"C:\a\y.txt", r"C:\A\X.TXT", r"C:\a\x.txt"])), vec![vec![0, 1], vec![2], vec![3]]);
+        assert!(restore_rounds(&[]).is_empty());
+    }
 }
 
 #[cfg(test)]

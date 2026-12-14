@@ -312,6 +312,12 @@ impl DesktopView {
             }
             Ok(true) => {
                 let (shared, own): (Vec<PathBuf>, Vec<PathBuf>) = self.paths_of(&ids).into_iter().partition(|p| self.under_public(std::slice::from_ref(p)));
+                // (issue 1873: shared items this account may delete itself were refused, or sent to an administrator; when Windows lets
+                // the account delete every one of them, as Explorer would, they go the user's own way with the rest)
+                if shared.iter().all(|p| rf_win::fileops::can_delete(p)) {
+                    let paths = self.paths_of(&ids);
+                    return self.delete_paths_as(paths, permanent, true, window, cx);
+                }
                 self.delete_shared(shared, own, permanent, window, cx);
             }
         }
@@ -408,11 +414,16 @@ impl DesktopView {
     /// Asks first, per Settings -> "Confirm before deleting", then hands the paths to the Status Center's delete (which records the
     /// undo).
     fn delete_paths(&mut self, paths: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_paths_as(paths, permanent, false, window, cx)
+    }
+
+    /// [`Self::delete_paths`]; with `shared_allowed`, items of the Public Desktop are taken too (the account may delete them).
+    fn delete_paths_as(&mut self, paths: Vec<PathBuf>, permanent: bool, shared_allowed: bool, window: &mut Window, cx: &mut Context<Self>) {
         use crate::settings::DeletePref;
         if paths.is_empty() {
             return;
         }
-        if self.under_public(&paths) {
+        if !shared_allowed && self.under_public(&paths) {
             self.say(t!("Ortak masaüstü ve sistem öğeleri burada değiştirilmez"), cx);
             return;
         }

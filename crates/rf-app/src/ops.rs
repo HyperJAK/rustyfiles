@@ -643,7 +643,8 @@ impl FolderView {
         .detach();
     }
 
-    pub(crate) fn paste_to(&mut self, dir: PathBuf, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn paste_to(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = window.window_handle();
         // a copy from a phone still pulling its files (issue 475): the paste waits for it (the Status Center shows that copy going on)
         // and then goes on by itself
         if crate::shell_view::device_copy_pending() {
@@ -651,15 +652,15 @@ impl FolderView {
                 while crate::shell_view::device_copy_pending() {
                     cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
                 }
-                let _ = this.update(cx, |v, cx| v.paste_now(dir, cx));
+                let _ = this.update(cx, |v, cx| v.paste_now(dir, origin, cx));
             })
             .detach();
             return;
         }
-        self.paste_now(dir, cx);
+        self.paste_now(dir, origin, cx);
     }
 
-    fn paste_now(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    fn paste_now(&mut self, dir: PathBuf, origin: AnyWindowHandle, cx: &mut Context<Self>) {
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run_clipboard(move |owner| {
@@ -745,8 +746,20 @@ impl FolderView {
                             }
                         });
                     }
-                    Some((paths, kind)) => crate::status_center::transfer_then(cx, kind, paths, dir, select),
-                    None => crate::status_center::paste_virtual(cx, dir, select),
+                    // (issue 615: with a copy program such as TeraCopy set to take over Explorer's copies, a paste here never reached it,
+                    // even with our own engine off: Windows' file engine was called directly. Windows' own paste, the one File Explorer
+                    // runs, goes through the shell extensions that such a program installs.)
+                    Some((paths, _)) if cx.global::<crate::settings::Settings>().paste_by_windows && paths.iter().all(|p| p.is_absolute()) => {
+                        log::info!("paste: {} item(s) handed to Windows' own paste (Settings)", paths.len());
+                        let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
+                        rf_win::sta::run(move |owner| {
+                            if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
+                                log::warn!("paste by Windows: {e:#}");
+                            }
+                        });
+                    }
+                    Some((paths, kind)) => crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select),
+                    None => crate::status_center::paste_virtual_with_owner(cx, Some(origin), dir, select),
                 }
             });
         })
@@ -936,6 +949,18 @@ impl FolderView {
     }
 
     /// New folder or text file in a folder of the file system (or an archive, or an FTP server), then its rename box.
+    /// Several folders, one name a line (issue 2428): only in a folder on a disk (not a device, an archive or an FTP server).
+    pub fn create_new_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_read_only(cx) {
+            return;
+        }
+        let Some(dir) = self.current_dir() else { return };
+        if rf_win::ftp::is_ftp(&dir) || crate::archive_view::split(&dir).is_some() {
+            return;
+        }
+        crate::new_folders::show(dir, cx.entity().downgrade(), window, cx);
+    }
+
     pub fn create_new_here(&mut self, folder: bool, cx: &mut Context<Self>) {
         if self.shell_read_only(cx) {
             return;
@@ -1457,9 +1482,9 @@ impl FolderView {
             let _ = this.update(cx, |v, cx| match outcome {
                 MenuOutcome::Custom(MENU_PASTE) => {
                     if let Some((paths, kind)) = clip {
-                        crate::status_center::transfer(cx, kind, paths, paste_dir_ui.clone());
+                        crate::status_center::transfer_paste(cx, handle, kind, paths, paste_dir_ui.clone(), |_, _| {});
                     } else if rf_win::vfiles::clipboard_has() {
-                        crate::status_center::paste_virtual(cx, paste_dir_ui.clone(), |_, _| {});
+                        crate::status_center::paste_virtual_with_owner(cx, Some(handle), paste_dir_ui.clone(), |_, _| {});
                     }
                 }
                 MenuOutcome::Rename => {

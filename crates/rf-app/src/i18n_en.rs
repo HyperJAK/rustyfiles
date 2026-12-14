@@ -3439,5 +3439,15 @@ pub const EN: &[(&str, &str)] = &[
     ("At", "Discard"),
     ("Önizlemede düzenleme", "Editing in the preview pane"),
     ("Yalnız Markdown ve düz metin", "Markdown and plain text only"),
+    ("Aynı adlı öğeleri pencerede sor", "Ask about existing names in a window"),
+    ("Hedefte aynı adlı öğeler olduğunda soru durum çubuğunda ya da kartta değil, kendi penceresinde sorulur.", "When the destination already has items with the same names, the question opens in a window of its own instead of the status bar or the card."),
+    ("Geri Dönüşüm Kutusu'nu hızlı boşalt", "Empty the Recycle Bin quickly"),
+    ("Boşaltırken kutudaki dosyalar kendi paralel motorumuzla silinir; kalanları Windows boşaltır. Büyük bir kutu dakikalar yerine saniyeler sürer.", "When emptying, the files in the bin are deleted by our own parallel engine and Windows empties what is left. A big bin takes seconds instead of minutes."),
+    ("Sürücüyü iyileştir ve birleştir…", "Optimize and defragment drive…"),
+    ("Yapıştırmayı Windows yapsın", "Let Windows do the paste"),
+    ("Ctrl+V ile yapıştırma Dosya Gezgini'nin yaptığı gibi Windows'a bırakılır; TeraCopy gibi kopyalama programları onu üstlenebilir. İlerleme Durum Merkezi'nde görünmez.", "A paste with Ctrl+V is left to Windows, as File Explorer does it, so copy programs such as TeraCopy can take it over. Its progress is not shown in the Status Center."),
+    ("Birden çok klasör…", "Several folders…"),
+    ("Birden çok klasör oluştur", "Create several folders"),
+    ("Her satıra bir klasör adı yazın.", "Type one folder name on each line."),
 ];
 

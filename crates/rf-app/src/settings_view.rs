@@ -1144,6 +1144,7 @@ fn toolbar_icon_of(key: &str) -> L {
         "selectsame" => L::Files,
         "compress" => L::Archive,
         "extract" => L::FolderOutput,
+        "organize" => L::WandSparkles,
         "more" => L::Ellipsis,
         "filter" => L::ListFilter,
         "sort" => L::ArrowUpDown,
@@ -3991,7 +3992,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             use crate::toolbar_layout::{Look, SEP};
             // (key, id, label, off unless asked for)
-            const BUTTONS: [(&str, &str, &str, bool); 31] = [
+            const BUTTONS: [(&str, &str, &str, bool); 32] = [
                 ("new", "tb-new", "Yeni", false),
                 ("newfolder", "tb-newfolder", "Yeni klasör", true),
                 ("cut", "tb-cut", "Kes", false),
@@ -4017,6 +4018,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ("selectsame", "tb-selectsame", "Aynı türdekileri seç", true),
                 ("compress", "tb-compress", "Sıkıştır", true),
                 ("extract", "tb-extract", "Çıkar", true),
+                ("organize", "tb-organize", "Klasörü düzenle", true),
                 ("more", "tb-more", "Diğer", false),
                 ("filter", "tb-filter", "Filtrele", false),
                 ("sort", "tb-sort", "Sırala ve gruplandır", false),
@@ -6027,6 +6029,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.transfer_progress = v,
             ),
         ),
+        // issue 1524
+        card(
+            p,
+            L::CircleAlert,
+            t!("Aynı adlı öğeleri pencerede sor"),
+            Some(t!("Hedefte aynı adlı öğeler olduğunda soru durum çubuğunda ya da kartta değil, kendi penceresinde sorulur.")),
+            sw("conflicts-dialog", p, s.conflicts_in_dialog, |s, v| s.conflicts_in_dialog = v),
+        ),
         // discussion 700
         card(
             p,
@@ -6051,6 +6061,13 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Kopyalama, başka sürücüye taşıma ve kalıcı silme kendi paralel motorumuzla. Kapalıyken her şey Windows'un motoruyla yapılır.")),
             sw("fast-ops", p, s.fast_file_ops, |s, v| s.fast_file_ops = v),
         ),
+        card(
+            p,
+            L::ClipboardPaste,
+            t!("Yapıştırmayı Windows yapsın"),
+            Some(t!("Ctrl+V ile yapıştırma Dosya Gezgini'nin yaptığı gibi Windows'a bırakılır; TeraCopy gibi kopyalama programları onu üstlenebilir. İlerleme Durum Merkezi'nde görünmez.")),
+            sw("paste-by-windows", p, s.paste_by_windows, |s, v| s.paste_by_windows = v),
+        ),
         disk_kinds(p, s, cx),
     ]);
     part_at(out.len(), Sub::FilesDelete);
@@ -6061,6 +6078,13 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Hızlı Geri Dönüşüm Kutusu"),
             Some(t!("NTFS sürücülerde silinen öğeler Geri Dönüşüm Kutusu'na tek adımda taşınır (20.000 dosya bir saniyeden kısa). Kapalıyken Windows'un motoru kullanılır.")),
             sw("fast-recycle", p, s.fast_recycle, |s, v| s.fast_recycle = v),
+        ),
+        card(
+            p,
+            L::TrashOff,
+            t!("Geri Dönüşüm Kutusu'nu hızlı boşalt"),
+            Some(t!("Boşaltırken kutudaki dosyalar kendi paralel motorumuzla silinir; kalanları Windows boşaltır. Büyük bir kutu dakikalar yerine saniyeler sürer.")),
+            sw("fast-empty-bin", p, s.fast_empty_bin, |s, v| s.fast_empty_bin = v),
         ),
     ]);
     part_at(out.len(), Sub::FilesCopy);

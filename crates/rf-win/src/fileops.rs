@@ -38,6 +38,9 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
 
 pub(crate) fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
     ensure_com();
+    // (issue 1414: the engine's own questions, "delete for good?", "file in use", were drawn light with Windows in dark mode; they
+    // take the process's preferred theme, as Windows' menus do.)
+    crate::menu_theme::apply();
     let op: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL)? };
     unsafe { op.SetOperationFlags(FILEOPERATION_FLAGS(flags))? };
     let owner = DIALOG_OWNER.load(std::sync::atomic::Ordering::Relaxed);
@@ -192,6 +195,35 @@ fn quietly(
 pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
     let flags = if permanent { 0 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
     delete_through_engine(paths, permanent, flags, quiet_tracker())
+}
+
+/// Whether this account may delete `path` itself, without an administrator: the item opens for `DELETE` access (which Windows also
+/// grants through `FILE_DELETE_CHILD` on its folder). An item that is in use answers a sharing or lock violation: the access itself
+/// was granted, so it counts as deletable (the delete then says it is in use, as for any item). Links are looked at, not followed.
+pub fn can_delete(path: &Path) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    let w = if path.is_absolute() { crate::wide::long_path(path) } else { wide(path.as_os_str()) };
+    match unsafe {
+        CreateFileW(
+            PCWSTR(w.as_ptr()),
+            DELETE_ACCESS,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    } {
+        Ok(h) => {
+            let _ = unsafe { CloseHandle(h) };
+            true
+        }
+        Err(e) => e.code() == ERROR_SHARING_VIOLATION.to_hresult() || e.code() == ERROR_LOCK_VIOLATION.to_hresult(),
+    }
 }
 
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an

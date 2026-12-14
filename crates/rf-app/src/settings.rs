@@ -1641,6 +1641,10 @@ pub struct Settings {
     /// Our own parallel engine for copies, moves to other drives and permanent deletes
     /// (off: Windows' engine for everything, like Explorer).
     pub fast_file_ops: bool,
+    /// Ctrl+V with files on the clipboard is Windows' own paste (the folder's "paste" verb, as File Explorer runs it), so a copy
+    /// program that takes over Explorer's copies (TeraCopy) does the paste (issue 615). Off: the paste is ours, with the Status Center.
+    #[serde(default)]
+    pub paste_by_windows: bool,
     /// Disk kinds chosen by hand for the copy engine, by drive ("E:"): they win over what Windows reports (Settings › Advanced ›
     /// Disk kinds for copying). A drive not named here is detected.
     #[serde(default)]
@@ -1648,6 +1652,10 @@ pub struct Settings {
     /// To the Recycle Bin by renaming each item into it on NTFS drives (`rf_win::fastrecycle`), instead of Windows' engine, which
     /// takes ~47 s for 20,000 files. Its own switch, so it can be turned off by itself if it ever misbehaves on a PC.
     pub fast_recycle: bool,
+    /// Emptying the Recycle Bin deletes its own files with our parallel delete before Windows sees the rest (issue 952: Windows'
+    /// engine empties a big bin item by item, for minutes). Off by default: it deletes inside the bin's system folders directly.
+    #[serde(default)]
+    pub fast_empty_bin: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
@@ -1657,6 +1665,9 @@ pub struct Settings {
     pub copy_speed_limit: u32,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
+    /// Names that already exist at a destination are asked about in a window of their own, even where the strip or the card could
+    /// ask (issue 1524: "Statusbar prompt is too small"). Off: the strip or the card asks, as before.
+    pub conflicts_in_dialog: bool,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
     pub status_clear_hours: u32,
     /// The thumbnail cache's limit in MB (the cache is in memory); `None` = the default, 64 MB, and no key in the file.
@@ -2409,13 +2420,16 @@ impl Default for Settings {
             folder_size_on_disk: false,
             folder_size_on_hover: false,
             fast_file_ops: true,
+            paste_by_windows: false,
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
+            fast_empty_bin: false,
             copy_verify: CopyVerify::Off,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
+            conflicts_in_dialog: false,
             thumb_cache_mb: None,
             thumb_disk_cache: true,
             thumb_disk_mb: None,
@@ -3125,6 +3139,7 @@ impl Settings {
     }
 
     pub(crate) fn apply_side_effects(&self) {
+        rf_win::recycle::set_fast_empty(self.fast_empty_bin);
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
         rf_win::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);

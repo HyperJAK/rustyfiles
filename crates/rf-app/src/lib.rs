@@ -74,6 +74,7 @@ mod installer;
 mod open_rules_page;
 mod ops;
 mod multi_rename;
+mod new_folders;
 mod organizer;
 mod picker;
 mod nav_touch;
