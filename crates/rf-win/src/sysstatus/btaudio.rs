@@ -41,6 +41,15 @@ pub fn address_of_winrt_id(id: &str) -> Option<String> {
     (tail.len() == 17 && is_hex12(hex.as_bytes())).then(|| hex.to_ascii_uppercase())
 }
 
+/// Whether `before` ends with a low energy service's revision and its underscore (`..._REV&0110_`): what stands before the address
+/// in the id of a low energy device's service (`BTHLEDEVICE\{0000184e-...}_Dev_VID&..._PID&..._REV&0110_AABBCCDDEEFF\...`).
+/// (issue 1683: on a Bluetooth 5.2 adapter a dual-mode headset's sound ran over LE Audio, whose filters carry the address there,
+/// and the headset showed as a plain device with no sound)
+fn after_le_revision(before: &[u8]) -> bool {
+    let n = before.len();
+    n >= 9 && before[n - 1] == b'_' && before[n - 9..n - 5].eq_ignore_ascii_case(b"rev&") && before[n - 5..n - 1].iter().all(u8::is_ascii_hexdigit)
+}
+
 /// A device's address in a device-tree id or an audio filter's id. It is the twelve hex digits that stand after "DEV_" (a low
 /// energy device: `BTHLE\DEV_AABBCCDDEEFF\...`) or after the last "&" of the instance part (a classic one:
 /// `BTHENUM\{service}_VID&..\7&1ebf1d05&0&AABBCCDDEEFF_C00000000`), and are followed by something that is no letter or digit. The
@@ -53,7 +62,7 @@ pub fn address_in(id: &str) -> Option<String> {
             continue;
         }
         let before = &b[..i];
-        if before.last() == Some(&b'&') || (before.len() >= 4 && before[before.len() - 4..].eq_ignore_ascii_case(b"dev_")) {
+        if before.last() == Some(&b'&') || (before.len() >= 4 && before[before.len() - 4..].eq_ignore_ascii_case(b"dev_")) || after_le_revision(before) {
             found = Some(id[i..i + 12].to_ascii_uppercase());
         }
     }
@@ -176,6 +185,8 @@ const ONESHOT_DISCONNECT: u32 = 1;
 
 /// The advanced audio (stereo) service's number, in the id of the filter that plays music.
 const A2DP: &str = "0000110b";
+/// LE Audio's stream service (ASCS) number, in the id of the filter that plays music and takes calls over LE Audio (issue 1683).
+const LE_AUDIO: &str = "0000184e";
 
 /// The id Windows gives all the parts of one device (`DEVPKEY_Device_ContainerId`).
 const CONTAINER: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x8c7ed206_3f8a_4827_b3ab_ae9e1faefc6c), pid: 2 };
@@ -204,7 +215,8 @@ pub fn sound_links(ends: &[Sound]) -> Vec<(String, bool, bool)> {
         .into_iter()
         .map(|address| {
             let mine: Vec<&Sound> = ends.iter().filter(|e| e.address.as_ref() == Some(&address)).collect();
-            let music = mine.iter().any(|e| !e.capture && e.active && e.filter.contains(A2DP));
+            // (an LE Audio output plays music as an A2DP one does: issue 1683)
+            let music = mine.iter().any(|e| !e.capture && e.active && (e.filter.contains(A2DP) || e.filter.contains(LE_AUDIO)));
             let voice = mine.iter().filter_map(|e| e.container).any(|c| ends.iter().any(|m| m.capture && m.active && m.container == Some(c)));
             (address, music, voice)
         })
@@ -352,6 +364,14 @@ mod tests {
         assert_eq!(sound_links(&headset("A", 1, false, false)), link(false, false));
     }
 
+    /// Issue 1683: a headset whose sound runs over LE Audio has an output and a microphone on the LE Audio filter.
+    #[test]
+    fn an_le_audio_headset_has_music_and_voice() {
+        let le = "bthledevice#{0000184e-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b023_rev&0004_a";
+        let ends = [end(Some("A"), le, false, true, Some(1)), end(Some("A"), le, true, true, Some(1))];
+        assert_eq!(sound_links(&ends), vec![("A".to_string(), true, true)]);
+    }
+
     #[test]
     fn a_hands_free_end_without_an_address_belongs_to_the_headset_of_its_container() {
         let mut ends = headset("A", 1, true, true);
@@ -409,6 +429,10 @@ mod tests {
         }
         // a headset's hands-free service, the node of the System class that carries its battery (issue 312's PC, address changed)
         assert_eq!(address_in(r"BTHENUM\{0000111E-0000-1000-8000-00805F9B34FB}_VID&000102B0_PID&0000\7&A2CD643&0&AABBCCDDEEFF_C00000000").as_deref(), Some("AABBCCDDEEFF"));
+        // a low energy device's service, as an LE Audio filter's id carries it (issue 1683): the address after the revision
+        assert_eq!(address_in(r"BTHLEDEVICE\{0000184E-0000-1000-8000-00805F9B34FB}_Dev_VID&02046D_PID&B023_REV&0004_F2B61F3A2C10\8&2A3B&0&0001").as_deref(), Some("F2B61F3A2C10"));
+        assert_eq!(address_in(r"{2}.\\?\bthledevice#{0000184e-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b023_rev&0004_f2b61f3a2c10#8&2a3b&0&0001#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\snk").as_deref(), Some("F2B61F3A2C10"));
+        assert_eq!(address_in(r"X\REV&00_F2B61F3A2C10\1"), None, "a revision is four digits");
         // the hands-free audio filter's own id carries no address
         assert_eq!(address_in(r"BTHHFENUM\BTHHFPAUDIO\8&1ECA2556&0&97"), None);
         // thirteen digits are not twelve

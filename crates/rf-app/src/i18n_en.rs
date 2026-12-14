@@ -3539,5 +3539,8 @@ pub const EN: &[(&str, &str)] = &[
     // PDFs in the preview pane with our own viewer (issue 1165)
     ("PDF'leri önizlemede kendi görüntüleyicimizle göster", "Show PDFs in the preview with rustyfiles' own viewer"),
     ("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır", "DirectLook's PDF viewer is used instead of Windows' PDF handler (Edge's on most PCs)"),
+    // round 3 batch A (shell)
+    ("Alt+Tab tam ekran programların üzerinde de açılsın", "Alt+Tab opens over full-screen programs too"),
+    ("Açıkken tam ekran bir oyun ya da program öndeyken de Alt+Tab rustyfiles'ın geçiş panelini açar. Kapalıyken orada Windows'un kendi Alt+Tab'ı çalışır; o, bir oyunu tam ekrandan çıkarmayı bilir.", "When on, Alt+Tab opens rustyfiles' switcher while a full-screen game or program is in front too. When off, Windows' own Alt+Tab works there; it knows how to take a game out of full screen."),
 ];
 

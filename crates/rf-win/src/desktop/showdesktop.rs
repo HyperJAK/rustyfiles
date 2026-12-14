@@ -115,6 +115,18 @@ pub fn explorer_toggle_desktop() -> windows::core::Result<()> {
     }
 }
 
+/// Explorer's "Shut Down Windows" dialog, what Alt+F4 on its desktop opens. Only with Explorer as the shell (the dialog is
+/// Explorer's: without it the call does nothing); call from a thread of its own (COM).
+pub fn explorer_shutdown_dialog() -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::UI::Shell::{IShellDispatch4, Shell};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let shell: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_INPROC_SERVER)?;
+        shell.ShutdownWindows()
+    }
+}
+
 /// The real system. COMPILED, NEVER RUN: it would minimize and restore the user's windows.
 pub struct SystemOps;
 

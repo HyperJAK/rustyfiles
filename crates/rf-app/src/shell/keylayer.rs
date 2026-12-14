@@ -64,8 +64,9 @@ pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
     win_key && mode == Some(ShellMode::Shell)
 }
 
-fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>) -> bool {
-    fullscreen && mode != Some(ShellMode::Shell)
+/// `ours_anyway`: the setting that asks for our switcher over a full-screen program too (issue 1485).
+fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>, ours_anyway: bool) -> bool {
+    fullscreen && mode != Some(ShellMode::Shell) && !ours_anyway
 }
 
 /// The one line the host writes when the layer is ready (or its state changed): what each key now does. Never names a key code.
@@ -651,7 +652,8 @@ fn beat_once(cx: &mut App) -> bool {
     if !cx.has_global::<KeysHost>() {
         return false;
     }
-    let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current());
+    let ours_anyway = cx.try_global::<Settings>().is_some_and(|s| s.dock_switcher_over_fullscreen);
+    let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current(), ours_anyway);
     if matches!(cx.global_mut::<KeysHost>().service.heartbeat(fullscreen), Beat::GaveUp) {
         log::debug!("keys: the layer has given up");
     }
@@ -1088,10 +1090,12 @@ mod tests {
     #[test]
     fn a_full_screen_program_keeps_alt_tab_for_windows_only_while_explorer_is_there() {
         use rf_win::shellhost::ShellMode::{Beside, Shell};
-        assert!(windows_switcher_takes_full_screen(true, Some(Beside)), "Explorer's switcher takes a game out of full screen");
-        assert!(windows_switcher_takes_full_screen(true, None), "the host has not looked yet: left to Windows, as before");
-        assert!(!windows_switcher_takes_full_screen(true, Some(Shell)), "as the shell nothing else answers Alt+Tab: ours opens");
-        assert!(!windows_switcher_takes_full_screen(false, Some(Beside)) && !windows_switcher_takes_full_screen(false, Some(Shell)));
+        assert!(windows_switcher_takes_full_screen(true, Some(Beside), false), "Explorer's switcher takes a game out of full screen");
+        assert!(windows_switcher_takes_full_screen(true, None, false), "the host has not looked yet: left to Windows, as before");
+        assert!(!windows_switcher_takes_full_screen(true, Some(Shell), false), "as the shell nothing else answers Alt+Tab: ours opens");
+        assert!(!windows_switcher_takes_full_screen(false, Some(Beside), false) && !windows_switcher_takes_full_screen(false, Some(Shell), false));
+        // issue 1485: the setting asks for ours over a full-screen program too
+        assert!(!windows_switcher_takes_full_screen(true, Some(Beside), true) && !windows_switcher_takes_full_screen(true, None, true));
     }
 
     #[test]

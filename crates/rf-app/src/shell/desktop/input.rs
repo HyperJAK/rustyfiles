@@ -130,6 +130,23 @@ impl DesktopView {
     /// Type to select, and Space for the previewer.
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
+        // (issue 1475: Alt+F4 on the desktop did nothing, where Explorer's desktop offers to shut down) Explorer's own dialog while
+        // Explorer is the shell, else the Start button's menu of system tools, which has the power items
+        if ev.keystroke.key == "f4" && m.alt && !m.control && !m.shift && !m.platform && self.renaming.is_none() {
+            cx.stop_propagation();
+            if !ev.is_held {
+                if rf_win::desktop::showdesktop::explorer_running() {
+                    std::thread::spawn(|| {
+                        if let Err(e) = rf_win::desktop::showdesktop::explorer_shutdown_dialog() {
+                            log::warn!("desktop: Explorer's shut down dialog did not open: {e}");
+                        }
+                    });
+                } else if !crate::dock::open_system_menu(cx) {
+                    log::info!("desktop: Alt+F4 with no dock to show the power menu");
+                }
+            }
+            return;
+        }
         // Ctrl+Alt together is AltGr on Windows (Turkish Q: AltGr+Q = @): that is text
         let altgr = m.control && m.alt;
         if ((m.control || m.alt) && !altgr) || m.platform || self.renaming.is_some() {

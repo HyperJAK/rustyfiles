@@ -638,6 +638,9 @@ pub(crate) fn log_drive_holders(letter: char) {
     });
 }
 
+/// The variable the sign-in start's copy outside the job is started with (issue 1768), so that it does not start yet another.
+const LEFT_JOB_ENV: &str = "RUSTYFILES_LEFT_JOB";
+
 /// The variable a restarted rustyfiles is started with: the process id of the one that is ending (see [`restart`]).
 const AFTER_EXIT_ENV: &str = "RUSTYFILES_AFTER_EXIT";
 
@@ -880,6 +883,28 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(update_splash::ARG) {
         update_splash::run();
         return;
+    }
+    // (issue 1768: the sign-in task runs rustyfiles inside Task Scheduler's job, and every program started from rustyfiles or its dock
+    // was in that job too; Mod Organizer 2 got "access denied" starting its own programs out of it) A sign-in start in a job that
+    // lets it go starts itself once more outside the job and ends; the marker keeps the copy from doing the same.
+    if std::env::args().nth(1).as_deref() == Some(background::START_ARG)
+        && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none()
+        && std::env::var_os(LEFT_JOB_ENV).is_none()
+        && rf_win::job_breakaway() == Some(true)
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(LEFT_JOB_ENV, "1").creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn()) {
+            Ok(_) => {
+                log::info!(target: "rustyfiles::start", "sign-in start: started again outside the job this process runs in");
+                std::process::exit(0);
+            }
+            Err(e) => log::warn!("sign-in start: could not leave the job this process runs in: {e}"),
+        }
+    }
+    if std::env::var_os(LEFT_JOB_ENV).is_some() {
+        // SAFETY: still at the start, before any other thread of this process reads the environment
+        unsafe { std::env::remove_var(LEFT_JOB_ENV) };
     }
     // The start at sign-in: the dock first, before anything of the app's own is prepared (see `dock::control::start_early`). One
     // line in the log says how long after Explorer this process came, so that a slow sign-in can be read from the log afterwards.

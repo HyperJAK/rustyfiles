@@ -2030,6 +2030,9 @@ pub struct Settings {
     /// panel instead: no glass engine, no transparency, whatever the main window's backdrop and Windows' own transparency say.
     #[serde(skip_serializing_if = "is_true")]
     pub dock_switcher_glass: bool,
+    /// Our Alt+Tab opens over a full-screen program too (off; issue 1485). Off, a full-screen program in front keeps Windows' own
+    /// Alt+Tab while Explorer is there, which knows how to take a game out of full screen (`shell::keylayer`).
+    pub dock_switcher_over_fullscreen: bool,
     /// The badges programs put on their taskbar buttons (a chat's unread count) are shown on their icons in the dock (off; issue 705).
     /// They come through the tray host (`rf_win::dock::badges`), so only while it runs.
     pub dock_app_badges: bool,
@@ -2621,6 +2624,7 @@ impl Default for Settings {
             dock_running_divider: false,
             dock_switcher_hover_selects: false,
             dock_switcher_glass: true,
+            dock_switcher_over_fullscreen: false,
             dock_app_badges: false,
             dock_lively: false,
             dock_lock_icons: false,

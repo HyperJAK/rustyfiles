@@ -32,7 +32,9 @@ pub enum AppCommand {
     MediaPrevious,
     MediaStop,
     MediaPlayPause,
-    /// Any other command (browser keys, mail, launch keys ...): never touched.
+    /// A key that starts a program (browser home, mail, media, the two app keys): its code (issue 1705).
+    Launch(u16),
+    /// Any other command (the browser's back and forward, search ...): never touched.
     Other(u16),
 }
 
@@ -46,9 +48,48 @@ impl AppCommand {
             12 => AppCommand::MediaPrevious,
             13 => AppCommand::MediaStop,
             14 => AppCommand::MediaPlayPause,
+            n if LAUNCH_KEYS.contains(&n) => AppCommand::Launch(n),
             n => AppCommand::Other(n),
         }
     }
+}
+
+/// The launch keys: APPCOMMAND_BROWSER_HOME, _LAUNCH_MAIL, _LAUNCH_MEDIA_SELECT, _LAUNCH_APP1 and _LAUNCH_APP2.
+pub const LAUNCH_KEYS: [u16; 5] = [7, 15, 16, 17, 18];
+
+/// What a launch key starts, as Explorer reads it from `Explorer\AppKey\<code>`: a command (`ShellExecute`) or the program of an
+/// association (`Association`: "http", "mailto", ".cda").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchTarget {
+    Run(String),
+    Association(String),
+}
+
+/// The values of one `AppKey\<code>` key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppKey {
+    pub shell_execute: Option<String>,
+    pub association: Option<String>,
+}
+
+/// What launch key `code` starts: the user's key over the machine's, a command over an association, and with neither what Windows
+/// ships in the machine's key (the browser, the mail program, Calculator, This PC). Pure.
+///
+/// WHY (issue 1705: with rustyfiles as the shell the keyboard's browser, mail and calculator keys opened nothing): Explorer answers
+/// these keys from the shell hook too, and with Explorer away nobody did.
+pub fn launch_target(code: u16, user: Option<&AppKey>, machine: Option<&AppKey>) -> Option<LaunchTarget> {
+    let given = |k: Option<&AppKey>| {
+        let k = k?;
+        let some = |v: &Option<String>| v.as_ref().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        some(&k.shell_execute).map(LaunchTarget::Run).or_else(|| some(&k.association).map(LaunchTarget::Association))
+    };
+    given(user).or_else(|| given(machine)).or_else(|| match code {
+        7 => Some(LaunchTarget::Association("http".into())),
+        15 => Some(LaunchTarget::Association("mailto".into())),
+        17 => Some(LaunchTarget::Run("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into())),
+        18 => Some(LaunchTarget::Run("calc.exe".into())),
+        _ => None,
+    })
 }
 
 /// `GET_APPCOMMAND_LPARAM(lParam)`: the command is the high word with the device bits (0xF000) taken off.
@@ -77,6 +118,8 @@ pub enum Do {
     Nothing,
     Media(MediaAction),
     Volume(VolumeAction),
+    /// A launch key's code: [`launch_target`] says what it starts.
+    Launch(u16),
 }
 
 /// Who answers the keys right now.
@@ -124,6 +167,7 @@ pub fn decide(command: AppCommand, shell: Shell) -> Do {
         AppCommand::VolumeUp => Do::Volume(VolumeAction::Up),
         AppCommand::VolumeDown => Do::Volume(VolumeAction::Down),
         AppCommand::VolumeMute => Do::Volume(VolumeAction::ToggleMute),
+        AppCommand::Launch(code) => Do::Launch(code),
         AppCommand::Other(_) => Do::Nothing,
     }
 }
@@ -177,6 +221,8 @@ pub trait Outputs {
     fn level(&mut self) -> Option<Level>;
     fn set_volume(&mut self, fraction: f32);
     fn set_muted(&mut self, muted: bool);
+    /// Starts what launch key `code` starts.
+    fn launch(&mut self, code: u16);
 }
 
 /// Carries decisions out; remembers the last volume it asked for.
@@ -196,6 +242,10 @@ impl Executor {
             Do::Nothing => false,
             Do::Media(a) => {
                 out.media(a);
+                true
+            }
+            Do::Launch(code) => {
+                out.launch(code);
                 true
             }
             Do::Volume(a) => {
@@ -257,6 +307,43 @@ impl Outputs for SystemOutputs {
     fn set_muted(&mut self, muted: bool) {
         crate::sysstatus::audio::set_muted(muted);
     }
+
+    fn launch(&mut self, code: u16) {
+        let read = |hive: &windows_registry::Key| {
+            let k = hive.open(format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AppKey\{code}")).ok()?;
+            Some(AppKey { shell_execute: k.get_string("ShellExecute").ok(), association: k.get_string("Association").ok() })
+        };
+        let (user, machine) = (read(windows_registry::CURRENT_USER), read(windows_registry::LOCAL_MACHINE));
+        let Some(target) = launch_target(code, user.as_ref(), machine.as_ref()) else {
+            log::debug!("launch key {code}: nothing to start");
+            return;
+        };
+        let program = match &target {
+            LaunchTarget::Run(command) => command.clone(),
+            // the association's program, else the protocol itself ("mailto:" opens the mail program the shell knows)
+            LaunchTarget::Association(a) => association_program(a).unwrap_or_else(|| if a.starts_with('.') { String::new() } else { format!("{a}:") }),
+        };
+        if program.is_empty() {
+            return;
+        }
+        let (file, args) = crate::settingscat::split_command(&program);
+        if let Err(e) = crate::shell::run_program(std::path::Path::new(&file), &args, None) {
+            log::warn!("launch key {code}: {target:?} did not start: {e:#}");
+        }
+    }
+}
+
+/// The program file Windows opens `association` with ("http": the default browser's .exe). None when it has none (a Store app).
+fn association_program(association: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
+    let name = crate::wide::wide(association);
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: a buffer of `len` characters, both strings end with a zero.
+    unsafe { AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, windows::core::PCWSTR(name.as_ptr()), windows::core::w!("open"), Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut len) }.ok().ok()?;
+    let s = String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1).min(buf.len())]);
+    let s = s.trim_end_matches('\0').trim().to_string();
+    (!s.is_empty() && std::path::Path::new(&s).is_file()).then_some(s)
 }
 
 #[cfg(test)]
@@ -269,6 +356,7 @@ mod tests {
         level: Option<Level>,
         volumes: Vec<f32>,
         mutes: Vec<bool>,
+        launches: Vec<u16>,
     }
 
     impl Outputs for Fake {
@@ -287,6 +375,9 @@ mod tests {
         fn set_muted(&mut self, m: bool) {
             self.mutes.push(m);
         }
+        fn launch(&mut self, code: u16) {
+            self.launches.push(code);
+        }
     }
 
     const ALL: [u16; 7] = [8, 9, 10, 11, 12, 13, 14];
@@ -295,8 +386,26 @@ mod tests {
     fn the_codes_are_the_documented_values() {
         use AppCommand::*;
         assert_eq!(ALL.map(AppCommand::from_code), [VolumeMute, VolumeDown, VolumeUp, MediaNext, MediaPrevious, MediaStop, MediaPlayPause]);
-        assert_eq!(AppCommand::from_code(7), Other(7), "browser home");
+        assert_eq!(AppCommand::from_code(7), Launch(7), "browser home (issue 1705)");
+        assert_eq!(AppCommand::from_code(1), Other(1), "the browser's back key is left alone");
         assert_eq!(AppCommand::from_code(46), Other(46), "direct play is left alone");
+    }
+
+    /// Issue 1705: the launch keys start what Explorer would, and only with no shell to answer them.
+    #[test]
+    fn the_launch_keys_start_what_the_app_keys_say_and_windows_defaults_otherwise() {
+        let key = |run: Option<&str>, assoc: Option<&str>| AppKey { shell_execute: run.map(str::to_string), association: assoc.map(str::to_string) };
+        assert_eq!(launch_target(18, None, None), Some(LaunchTarget::Run("calc.exe".into())));
+        assert_eq!(launch_target(15, None, None), Some(LaunchTarget::Association("mailto".into())));
+        assert_eq!(launch_target(7, None, Some(&key(None, Some("http")))), Some(LaunchTarget::Association("http".into())));
+        assert_eq!(launch_target(18, Some(&key(Some("C:\\x.exe"), None)), Some(&key(Some("calc.exe"), None))), Some(LaunchTarget::Run("C:\\x.exe".into())), "the user's key wins");
+        assert_eq!(launch_target(18, Some(&key(Some(" "), Some(""))), None), Some(LaunchTarget::Run("calc.exe".into())), "empty values count as none");
+        assert_eq!(launch_target(16, None, None), None);
+        let mut ex = Executor::new();
+        let mut out = Fake::default();
+        assert_eq!(act(18, Shell::Explorer, &mut ex, Instant::now(), &mut out), Do::Nothing);
+        assert_eq!(act(18, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Launch(18));
+        assert_eq!(out.launches, [18]);
     }
 
     #[test]
@@ -354,8 +463,12 @@ mod tests {
         for (code, d) in ALL.iter().zip(want) {
             assert_eq!(decide(AppCommand::from_code(*code), Shell::Nobody), d, "command {code}");
         }
-        for code in (0..=60u16).filter(|c| !ALL.contains(c)) {
+        for code in (0..=60u16).filter(|c| !ALL.contains(c) && !LAUNCH_KEYS.contains(c)) {
             assert_eq!(decide(AppCommand::from_code(code), Shell::Nobody), Do::Nothing, "command {code}");
+        }
+        // (issue 1705: and the launch keys)
+        for code in LAUNCH_KEYS {
+            assert_eq!(decide(AppCommand::from_code(code), Shell::Nobody), Do::Launch(code), "command {code}");
         }
     }
 
@@ -401,6 +514,9 @@ mod tests {
             }
             fn set_muted(&mut self, m: bool) {
                 self.0.mutes.push(m)
+            }
+            fn launch(&mut self, code: u16) {
+                self.0.launches.push(code)
             }
         }
         let mut out = Slow(Fake::default());
