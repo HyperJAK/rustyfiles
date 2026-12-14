@@ -271,7 +271,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::Minimize2,
             t!("Küçültülen pencereler görev çubuğuna doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.")),
             Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
         ),
         e(

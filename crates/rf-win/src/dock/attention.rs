@@ -36,6 +36,8 @@ static STARTED: OnceLock<()> = OnceLock::new();
 static NOTIFY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// Turned on while the dock hides Explorer's taskbar (see [`suppress_min_rect`]).
 static SUPPRESS_MIN_RECT: AtomicBool = AtomicBool::new(false);
+/// With [`SUPPRESS_MIN_RECT`]: the flight is kept, and goes to the window's icon on the dock (see [`fly_to_dock`]).
+static FLY_TO_DOCK: AtomicBool = AtomicBool::new(false);
 
 /// What one shell message does to the set of windows that want attention; `true` when the set changed. `foreground` is the window in
 /// front when the message came: a window that flashes while it is in front is already seen.
@@ -56,6 +58,13 @@ pub fn wants(hwnd: isize) -> bool {
 /// instead of flying the window to a button nobody can see. False: Explorer's own answer is used again.
 pub fn suppress_min_rect(on: bool) {
     SUPPRESS_MIN_RECT.store(on, Ordering::Relaxed);
+}
+
+/// While Explorer's taskbar is hidden and the user keeps the minimize flight (Settings › Dock): the window flies to its icon on the
+/// dock instead of to Explorer's hidden button. (issue 2318: Explorer's answer is the button's place under the dock, so minimized
+/// windows flew down behind the dock's transparent islands.) With no place on the dock the flight is dropped, as without the setting.
+pub fn fly_to_dock(on: bool) {
+    FLY_TO_DOCK.store(on, Ordering::Relaxed);
 }
 
 /// Starts listening (once per process; later calls do nothing). `changed` is called on the listener's thread whenever a window starts
@@ -119,7 +128,15 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
         // makes Windows drop the flight cleanly on every monitor instead of flying to the hidden button or, at negative X
         // coordinates, to the top edge of the screen.
         unsafe {
-            crate::shellhost::shellhook::write_min_rect(lp.0, [0; 4]);
+            // (the buffer starts with the window: see `shellhook::ShellHookMinRect`)
+            let place = if lp.0 != 0 && FLY_TO_DOCK.load(Ordering::Relaxed) {
+                let hwnd = *(lp.0 as *const windows::Win32::Foundation::HWND);
+                crate::shellhost::shellhook::dock_min_rect(hwnd)
+            } else {
+                None
+            };
+            let rc = place.map_or([0; 4], crate::shellhost::shellhook::pack_small_rect);
+            crate::shellhost::shellhook::write_min_rect(lp.0, rc);
         }
         return LRESULT(1);
     }

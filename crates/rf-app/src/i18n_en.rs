@@ -3561,5 +3561,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows'ta bir arşiv türü için 7-Zip ya da WinRAR gibi bir program seçtiyseniz, çift tıklama o türdeki arşivleri klasör gibi değil o programla açar.", "If you chose a program such as 7-Zip or WinRAR for an archive type in Windows, a double click opens archives of that type in it instead of like a folder."),
     // A Save dialog in a folder the user may not write in (issue 1422)
     ("Bu konuma kaydetme izniniz yok. Başka bir klasör seçin.", "You don't have permission to save in this location. Choose another folder."),
+    // Minimized windows fly to their icon on the dock (issue 2318)
+    ("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.", "When on, Windows keeps its minimize and restore motion: a window flies toward its icon on the dock. When off, the motion is skipped."),
 ];
 

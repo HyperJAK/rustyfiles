@@ -145,7 +145,8 @@ pub fn on_settings(cx: &mut App) {
             follow_fully_hidden(cx);
             // (the flight setting changed while the hide runs: the shell hook follows it at once)
             if cx.has_global::<Hiding>() {
-                rf_win::dock::attention::suppress_min_rect(!keeps_flight(cx));
+                rf_win::dock::attention::suppress_min_rect(true);
+                rf_win::dock::attention::fly_to_dock(keeps_flight(cx));
             }
         }
     }
@@ -229,8 +230,10 @@ fn start(cx: &mut App) {
             cx.set_global(Hiding { hider, fully_hidden });
             crate::dock::parts_status::note(Part::Taskbar, None);
             // while the taskbar is hidden, Explorer's answer points at a button nobody can see: the dock's shell
-            // hook drops the native flight instead, unless Settings › Dock keeps it (`dock_minimize_flight`)
-            rf_win::dock::attention::suppress_min_rect(!keeps_flight(cx));
+            // hook drops the native flight instead, or, when Settings › Dock keeps it (`dock_minimize_flight`), sends it to the
+            // window's icon on the dock (issue 2318: Explorer's answer flew windows down behind the dock's islands)
+            rf_win::dock::attention::suppress_min_rect(true);
+            rf_win::dock::attention::fly_to_dock(keeps_flight(cx));
         }
         Err(e) => {
             log::warn!("taskbar hiding could not start: {e}");
