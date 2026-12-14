@@ -44,6 +44,7 @@ const KEEP_ALWAYS: &[&str] = &[
     "live_wallpaper_offered", "parts_unnamed_in_old_file", "quick_setup_clicked", 
     "seasonal_notice", "seasonal_strip_seen", "star_asked", "starts", "tip_answered_ms", 
     "tips_done", "tips_waiting", 
+    "dismissed_update", "seasonal_reset_done",
 ];
 
 /// Fields no reset touches: this machine's own history, the same ones an export leaves out
@@ -57,6 +58,7 @@ const KEEP_PRIVATE: &[&str] = &[
     "picker_preview_open", "picker_search_everywhere", "picker_size", "props_size", 
     "recent_cleared_ms", "saved_sessions", "search_history", "session_active", "session_panes", 
     "session_tab_marks", "session_tabs", "sidebar_folded", "window", "window_display", 
+    "recent_removed",
 ];
 
 /// Fields that belong to no page: only the reset-all puts them back (the legacy switches are migrated on load, so the file
@@ -67,6 +69,8 @@ const ONLY_RESET_ALL: &[&str] = &[
     "dock_hide_places", "drive_place_icons", "drive_places", "explorer_sidebar_width", 
     "hd_pinned_top", "own_thumbnails", "restore_session", "sidebar_bin_in_list", 
     "recycle_row_size", 
+    // settings added after the pages were listed; until each is placed on its page, only the reset-all puts them back
+    "accent_active_tab", "accent_address_bar", "accent_commandbar", "archive_choices", "cursor_blur", "cursor_blur_hide", "cursor_blur_length", "cursor_blur_opacity", "cursor_blur_speed", "cursor_shake", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_fullscreen_ignored_apps", "dock_hyperisland", "dock_icon_shadow", "dock_keep_thin_on_hover", "dock_language_hint", "dock_left_centre", "dock_left_centre_space", "dock_opacity", "dock_preview_peek", "dock_reveal_delay", "dock_show_task_manager", "dock_side_elements", "dock_start_icon", "dock_switcher_glass", "dock_tray_all_icons", "dock_volume_mixer", "dock_win_search", "dock_window_titles", "folder_animations", "folder_size_on_hover", "heatmap_style", "hide_tray_icon", "home_drives_list", "preview_autoplay_video", "preview_narrow_mode", "quicklook_path", "search_max_results", "shell_volume_keys", "sidebar_groups", "sidebar_groups_on", "space_seer", "vertical_tabs", "vertical_tabs_collapsed", "vertical_tabs_width",
 ];
 
 /// The fields drawn on a sub-page: resetting that page puts exactly these back to their defaults.
@@ -246,6 +250,8 @@ const FIELD_NAMES: &[&str] = &[
     "desktop_live_wallpaper", "live_wallpaper_offered", "live_wallpaper_notice_due", 
     "desktop_copy_windows", "ferry_enabled", "ferry_visibility", "ferry_name", "ferry_inbox", 
     "hd_downloads", "ferry_auto_accept_trusted", 
+    // settings added by merged changes after this list was written
+    "accent_active_tab", "accent_address_bar", "accent_commandbar", "archive_choices", "cursor_blur", "cursor_blur_hide", "cursor_blur_length", "cursor_blur_opacity", "cursor_blur_speed", "cursor_shake", "dismissed_update", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_fullscreen_ignored_apps", "dock_hyperisland", "dock_icon_shadow", "dock_keep_thin_on_hover", "dock_language_hint", "dock_left_centre", "dock_left_centre_space", "dock_opacity", "dock_preview_peek", "dock_reveal_delay", "dock_show_task_manager", "dock_side_elements", "dock_start_icon", "dock_switcher_glass", "dock_tray_all_icons", "dock_volume_mixer", "dock_win_search", "dock_window_titles", "folder_animations", "folder_size_on_hover", "heatmap_style", "hide_tray_icon", "home_drives_list", "preview_autoplay_video", "preview_narrow_mode", "quicklook_path", "recent_removed", "search_max_results", "seasonal_reset_done", "shell_volume_keys", "sidebar_groups", "sidebar_groups_on", "space_seer", "vertical_tabs", "vertical_tabs_collapsed", "vertical_tabs_width",
 ];
 
 /// The fields each sub-page draws (see the module doc). Fields drawn on no page are in [`ONLY_RESET_ALL`] (reset by the
