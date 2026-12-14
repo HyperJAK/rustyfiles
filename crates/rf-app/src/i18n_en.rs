@@ -3539,5 +3539,13 @@ pub const EN: &[(&str, &str)] = &[
     // PDFs in the preview pane with our own viewer (issue 1165)
     ("PDF'leri önizlemede kendi görüntüleyicimizle göster", "Show PDFs in the preview with rustyfiles' own viewer"),
     ("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır", "DirectLook's PDF viewer is used instead of Windows' PDF handler (Edge's on most PCs)"),
+    // Ctrl+Shift+Esc opens HyperTask (issue 2247)
+    ("Ctrl+Shift+Esc HyperTask'ı açsın", "Ctrl+Shift+Esc opens HyperTask"),
+    ("Ctrl+Shift+Esc ve Windows Görev Yöneticisi'nin diğer her başlangıcı, HyperTask kuruluysa onu açar. Windows yönetici izni ister; reddederseniz hiçbir şey değişmez. Başka bir programın değeri (örneğin Process Explorer) üzerine yazılmaz.", "Ctrl+Shift+Esc and every other start of Windows' Task Manager opens HyperTask when it is installed. Windows will ask for administrator permission; if you decline, nothing changes. Another program's value (for example Process Explorer's) is never overwritten."),
+    ("HyperTask artık Ctrl+Shift+Esc ile açılıyor", "HyperTask now opens with Ctrl+Shift+Esc"),
+    ("Windows Görev Yöneticisi geri yüklendi", "Windows' Task Manager is back"),
+    ("Windows'un yönetici izni reddedildi; hiçbir şey değişmedi", "Windows' administrator permission was declined; nothing changed"),
+    ("Görev Yöneticisi başlangıcı başka bir programın: dokunulmadı", "The Task Manager start belongs to another program: it was left alone"),
+    ("HyperTask kurulu değil (Ayarlar › Eklentiler); hiçbir şey değişmedi", "HyperTask is not installed (Settings › Add-ons); nothing changed"),
 ];
 
