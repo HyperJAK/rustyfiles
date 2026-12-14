@@ -2112,6 +2112,23 @@ fn edge_held(since: Option<Instant>, now: Instant, wait: Duration) -> bool {
     since.is_some_and(|t| now.duration_since(t) >= wait)
 }
 
+/// How long the pointer must stay at an edge that another monitor lies beyond before a hidden dock comes up (issue 2767: on such an
+/// edge the pointer only passes on its way to the other monitor, and the dock came up on every crossing). The user's own wait counts
+/// when it is longer.
+const SHARED_EDGE_WAIT: Duration = Duration::from_millis(400);
+
+/// The wait at the edge for [`edge_held`]: the user's own, at least [`SHARED_EDGE_WAIT`] on an edge another monitor lies beyond.
+fn reveal_wait(shared: bool, wait: Duration) -> Duration {
+    if shared { wait.max(SHARED_EDGE_WAIT) } else { wait }
+}
+
+/// Whether another monitor lies right beyond the screen's edge at (`x`, `y`), a point ON that edge line (device px, screen
+/// coordinates): the first pixel past a monitor's right or bottom edge.
+fn monitor_beyond(x: i32, y: i32) -> bool {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    !unsafe { MonitorFromPoint(windows::Win32::Foundation::POINT { x, y }, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
 /// The pointer's place on the screen in device px.
 fn cursor_px() -> Option<(i32, i32)> {
     let mut p = windows::Win32::Foundation::POINT::default();
@@ -2176,7 +2193,9 @@ fn autohide_step(cx: &mut App) -> bool {
         );
         // Only the pointer is made to wait: the Start panel opened by the Windows key (`kept`) still brings the dock up at once.
         d.edge_since = if at_edge { Some(d.edge_since.unwrap_or(now)) } else { None };
-        let at_edge = edge_held(d.edge_since, now, reveal_after);
+        // (issue 2767: the first pixel past this edge, in screen coordinates - another monitor there makes the edge one the pointer crosses)
+        let shared = at_edge && if edge == DockEdge::Right { monitor_beyond(r.bottom, x) } else { monitor_beyond(x, r.bottom) };
+        let at_edge = edge_held(d.edge_since, now, reveal_wait(shared, reveal_after));
         if !d.tucked && (near || kept) {
             d.inside_at = Some(now);
         }
@@ -3261,6 +3280,20 @@ mod tests {
         // not at the edge: never, however long the wait has been over
         assert!(!edge_held(None, t0 + wait * 10, wait));
         assert!(!edge_held(None, t0, Duration::ZERO));
+    }
+
+    #[test]
+    fn an_edge_another_monitor_lies_beyond_waits_for_the_pointer_to_stay() {
+        use super::{SHARED_EDGE_WAIT, edge_held, reveal_wait};
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        // (issue 2767) crossing to the monitor beyond: the pointer is at the edge for one look only, and the dock stays down
+        assert!(!edge_held(Some(t0), t0 + Duration::from_millis(80), reveal_wait(true, Duration::ZERO)));
+        assert!(edge_held(Some(t0), t0 + SHARED_EDGE_WAIT, reveal_wait(true, Duration::ZERO)));
+        // the screen's real edge: as the user set it
+        assert_eq!(reveal_wait(false, Duration::ZERO), Duration::ZERO);
+        // a longer wait of the user's own counts on either
+        assert_eq!(reveal_wait(true, Duration::from_secs(1)), Duration::from_secs(1));
     }
 
     #[test]
