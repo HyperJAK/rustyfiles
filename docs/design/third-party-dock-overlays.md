@@ -55,12 +55,14 @@ the island is closed;
 Windows also removes window properties when the HWND is destroyed.
 
 Consumers should rediscover the host periodically and validate the HWND
-before using it. Hidden islands should be ignored. The dock may recreate an
-island when displays change, so consumers must reattach when the old HWND
+before using it. A hidden island remains a valid host, but consumers should
+hide their overlay until the island is visible again. The dock may recreate
+an island when displays change, so consumers must reattach when the old HWND
 disappears and must not cache it across process restarts.
 
-The properties describe the visible glass only. They do not promise a stable
-window class, title, process-local identifier, or a generic plugin interface.
+The Glass properties describe the visible glass; the Slot properties describe
+the reserved overlay area. Neither promises a stable window class, title,
+process-local identifier, or a generic plugin interface.
 
 ## Compatibility
 
