@@ -2179,6 +2179,7 @@ fn autohide_step(cx: &mut App) -> bool {
         let covered = any_covered;
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let edge = h.prefs.position;
+        let real = r;
         let r = layout::edge_axes(r, edge);
         let (x, y) = if edge == DockEdge::Right { (y, x) } else { (x, y) };
         let in_x = x >= r.left && x < r.right;
@@ -2196,6 +2197,9 @@ fn autohide_step(cx: &mut App) -> bool {
         // (issue 2767: the first pixel past this edge, in screen coordinates - another monitor there makes the edge one the pointer crosses)
         let shared = at_edge && if edge == DockEdge::Right { monitor_beyond(r.bottom, x) } else { monitor_beyond(x, r.bottom) };
         let at_edge = edge_held(d.edge_since, now, reveal_wait(shared, reveal_after));
+        // (issue 2370: a full-screen game that our own reading took for an ordinary window got the dock over it at the bottom edge;
+        // Windows' own word that a full-screen program is in front keeps the pointer from bringing the dock up there)
+        let at_edge = at_edge && !(d.tucked && rf_win::dock::fullscreen::shell_says_fullscreen(real));
         if !d.tucked && (near || kept) {
             d.inside_at = Some(now);
         }
