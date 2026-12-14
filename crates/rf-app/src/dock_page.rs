@@ -1126,6 +1126,11 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyE
                     }),
             )
             .when(open, |d| d.child(note_line(p, parts::keyboard_warning(), false)).child(note_line(p, parts::taskbar_warning(), false)))
+            // (issue 1116: switched off while rustyfiles is the Windows shell, the Dock came back at the next sign-in, since the shell's
+            // host runs it whatever the file says (`parts::hold_on_as_shell`, issue 1085), and the page said it was off)
+            .when(!s.dock_enabled && !crate::background::side_process() && crate::dock::control::shell_switch_on(), |d| {
+                d.child(note_line(p, t!("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın."), true))
+            })
             .children(faults.into_iter().map(|line| note_line(p, line, true)))
         })
         .into_any_element()

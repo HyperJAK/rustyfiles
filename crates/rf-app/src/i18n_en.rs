@@ -3456,5 +3456,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayda ekleniyor", "Staging"),
     ("Kayıttan çıkarılıyor", "Unstaging"),
     ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
+    // round 2, batch A (dock)
+    ("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın.", "While rustyfiles is the Windows shell, the Dock runs whatever this switch says. To turn it off, first turn off \"rustyfiles as the Windows shell\" under General."),
 ];
 
