@@ -968,6 +968,10 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn is_default_preview_height(h: &f32) -> bool {
     *h == rf_core::previewpane::BOTTOM_DEFAULT_H
 }
@@ -1207,7 +1211,17 @@ pub struct Settings {
     /// The file's details under its preview (type, size, dates, location, the hash button). Asked for on the rustyfiles Discord: "Hope
     /// the Properties can have an option to hide".
     pub preview_details: bool,
+    /// The details in the preview pane end without the "Calculate hash" button (issue 784: "hash calculation cannot be disabled in
+    /// the preview panel"). Off by default: the button stays, and the hashes stay in Properties either way.
+    pub preview_hide_hash: bool,
+    /// PDFs in the preview pane are drawn by DirectLook's own viewer (Windows' PDF engine) instead of the PDF handler Windows has
+    /// registered, Edge's on most PCs (issue 1165: Edge's bar for a signed PDF covers the page in a narrow pane). Off by default:
+    /// Edge's handler has text selection, links and zoom.
+    pub preview_own_pdf: bool,
     pub preview_autoplay_video: bool,
+    /// Two files selected: the preview pane shows their diff at once, without its Compare button being pressed (issue 1915).
+    /// Off by default: two unrelated files would fill the pane with red and green.
+    pub preview_pair_diff: bool,
     pub preview_narrow_mode: NarrowPreviewMode,
     pub renderer: RendererPref,
     pub restore_session: bool,
@@ -1556,6 +1570,9 @@ pub struct Settings {
     /// With thumbnails on, the List layout shows them too; off, its small rows keep the file type's icon while Tiles and Cards
     /// still show pictures (where an icon says more than a 16 px picture).
     pub list_thumbnails: bool,
+    /// A picture smaller than its tile is drawn at its own size, centred, instead of being stretched over the tile (issue 2542).
+    /// Off by default: tiles of icons and pictures then differ in size.
+    pub small_pictures_actual_size: bool,
     /// Until an item's own picture comes, Windows' icon for its type (a folder's, a file type's, a custom one) instead of ours;
     /// while Windows' icon is on its way, nothing (issue 695).
     pub windows_placeholder_icons: PlaceholderIconsPref,
@@ -1647,6 +1664,10 @@ pub struct Settings {
     /// The preview pane measures a selected folder's size only when its "Calculate size" button is pressed (off: at once). Discussion
     /// 1127: selecting a big folder or a network one walked all of it.
     pub preview_folder_size_on_request: bool,
+    /// Keyboard-editable `.md` / `.txt` in the preview pane (issue 2205). Off by default: an ordinary
+    /// preview stays read-only unless the user asks for in-place edits.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preview_edit_text: bool,
     /// Folder sizes also on network drives and shares (a discussion of 2026-11-30: off keeps the network quiet while local folders
     /// are measured). Only counts while `calculate_folder_sizes` is on.
     pub folder_sizes_on_network: bool,
@@ -1779,6 +1800,12 @@ pub struct Settings {
     /// way back to the shell's thumbnails should a camera's files come out wrong).
     #[serde(skip_serializing_if = "is_true")]
     pub own_thumbnails: bool,
+    /// Every type with a registered thumbnail provider gets its thumbnail from the shell and Windows' own thumbnail cache, before
+    /// any of our readers and without our disk copies (issue 2725). Off by default: our readers are faster on a cold cache.
+    pub shell_thumbnails_first: bool,
+    /// Online-only cloud files (OneDrive, Google Drive) get thumbnails from the shell as in Explorer, which asks the sync program
+    /// for them (issue 1745). Off by default: a thumbnail provider that reads the file itself could make the file download.
+    pub cloud_thumbnails: bool,
     /// After extracting an archive into a new folder, that folder opens in a tab.
     pub open_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
@@ -1816,6 +1843,11 @@ pub struct Settings {
     /// Git status in the list (the column, the mark after a name, the commit columns) inside repositories (on). Off: no Git command
     /// is run for the list at all (Discussion 734: a Downloads folder inside a repository showed marks its owner never wanted).
     pub git_integration: bool,
+    /// Browse Android devices over the local ADB server (`127.0.0.1:5037`) at `adb://` (off by default, issue 1677).
+    /// While off, rustyfiles never connects to `127.0.0.1:5037` or starts `adb`.
+    pub adb_enabled: bool,
+    /// Optional `adb` executable used to start the local ADB server on demand when `adb_enabled` is on; empty: `adb` on the PATH.
+    pub adb_path: String,
 
     // ---- Advanced
     pub show_flatten: bool,
@@ -2411,6 +2443,7 @@ impl Default for Settings {
             show_dot_files: true,
             show_thumbnails: true,
             list_thumbnails: true,
+            small_pictures_actual_size: false,
             windows_placeholder_icons: PlaceholderIconsPref::Off,
             windows_preview_icons: None,
             bookmarks_bar: false,
@@ -2442,7 +2475,10 @@ impl Default for Settings {
             theme_folder: String::new(),
             tab_terminal_button: true,
             preview_details: true,
+            preview_hide_hash: false,
+            preview_own_pdf: false,
             preview_autoplay_video: false,
+            preview_pair_diff: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,
             type_to_filter: false,
             filter_arrow_navigation: false,
@@ -2454,6 +2490,7 @@ impl Default for Settings {
             binary_prefixes: false,
             calculate_folder_sizes: false,
             preview_folder_size_on_request: false,
+            preview_edit_text: false,
             folder_sizes_on_network: true,
             folder_sizes_everything: false,
             duplicates_min_mb: 1,
@@ -2499,6 +2536,8 @@ impl Default for Settings {
             plain_drag: PlainDrag::Auto,
             spring_folders: false,
             own_thumbnails: true,
+            shell_thumbnails_first: false,
+            cloud_thumbnails: false,
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
             search_index: true,
@@ -2514,6 +2553,8 @@ impl Default for Settings {
             text_editor_path: String::new(),
             git_path: String::new(),
             git_integration: true,
+            adb_enabled: false,
+            adb_path: String::new(),
             show_flatten: false,
             space_quicklook: false,
             quicklook_path: String::new(),
@@ -2858,6 +2899,13 @@ pub fn tile_size_line() -> bool {
 }
 
 static TILE_SIZE_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Online-only cloud files get thumbnails too (`Settings::cloud_thumbnails`, issue 1745).
+pub fn cloud_thumbnails() -> bool {
+    CLOUD_THUMBNAILS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static CLOUD_THUMBNAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static TILE_NAME_LINES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
 
@@ -3224,6 +3272,7 @@ impl Settings {
         rf_win::openrules::set_open_alone(self.open_packaged_alone);
         rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
         rf_win::git_program::set(&self.git_path);
+        rf_win::adb::configure(self.adb_enabled, &self.adb_path);
         rf_win::drives::set_hidden(rf_win::drives::mask_of_letters(&self.hidden_drives));
         // (a text that is no colour is no colour: Windows' accent)
         rf_win::accent::set_override(rf_win::accent::parse_hex(&self.accent_color));
@@ -3285,6 +3334,7 @@ impl Settings {
         LIST_SPACING.store(self.list_row_spacing, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
+        CLOUD_THUMBNAILS.store(self.cloud_thumbnails, Ordering::Relaxed);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
         rf_win::dnd::set_plain_drag(match self.plain_drag {
             PlainDrag::Auto => 0,
@@ -3292,6 +3342,7 @@ impl Settings {
             PlainDrag::Copy => 2,
         });
         rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
+        rf_win::thumbs::set_shell_first(self.shell_thumbnails_first);
         let wanted_dark = match self.theme {
             ThemePref::System => None,
             ThemePref::Light => Some(false),

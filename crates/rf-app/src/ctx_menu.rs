@@ -162,7 +162,7 @@ impl FolderView {
         // Shift held: our menu with every command (issue 833: the settings promised that, and Shift opened Windows' classic menu
         // instead), or the classic menu by Settings › Menu › "Shift+right-click opens Windows' classic menu"; always, by the other setting
         let menu_set = &cx.global::<crate::settings::Settings>().menu;
-        if (shift && menu_set.shift_classic) || menu_set.always_classic {
+        if !self.location().path().is_some_and(rf_win::adb::is_adb) && ((shift && menu_set.shift_classic) || menu_set.always_classic) {
             self.show_native_menu(background, window, cx);
             return;
         }
@@ -171,6 +171,13 @@ impl FolderView {
         let background = background || items.is_empty();
         let me = cx.entity().downgrade();
         let (menu, demoted) = if background { self.background_menu(&me, &dir, cx) } else { self.items_menu(&me, &dir, &items, cx) };
+        // ADB addresses have no Windows shell menu or packaged Explorer verbs: show our own menu without calling STA/COM (issue 1677).
+        // (the commands set to go under "Show more options" are rows of this menu there: it has no such submenu)
+        if rf_win::adb::is_adb(&dir) {
+            let _ = demoted;
+            fluent_menu::show_context(menu, window.mouse_position(), window, cx);
+            return;
+        }
         // "Show more options": held back where it came back empty the last time for the same kind of item, so that it does not show
         // for a moment and go (issue 368); it is added when something comes after all. (Not with the shell's items in the menu
         // itself, and not when built-in items are already placed under "Show more options".) It is taken out before the menu's
@@ -362,7 +369,7 @@ impl FolderView {
         if fluent_menu::is_open(cx) || self.native_menu || self.renaming.is_some() {
             return;
         }
-        if matches!(self.location(), rf_core::history::Location::Shell { .. }) {
+        if matches!(self.location(), rf_core::history::Location::Shell { .. }) || self.location().path().is_some_and(rf_win::adb::is_adb) {
             return;
         }
         let Some(&ei) = self.visible.get(vi) else { return };
@@ -407,9 +414,11 @@ impl FolderView {
 
     fn items_menu(&self, me: &Me, dir: &std::path::Path, items: &[PathBuf], cx: &mut Context<Self>) -> (Menu, Vec<Item>) {
         let single_dir = items.len() == 1 && self.selected_is_single_dir();
+        let is_adb = rf_win::adb::is_adb(dir);
         // one archive that opens like a folder: it can open in a new tab or window too (Discord, 2026-11-20)
         let single_archive = items.len() == 1
             && !single_dir
+            && !is_adb
             && cx.global::<crate::settings::Settings>().browse_archives
             && items[0].exists()
             && crate::archive_view::is_browsable(&items[0]);
@@ -420,7 +429,7 @@ impl FolderView {
         // Members of an archive (ZIP, 7z, RAR... opened like a folder) have no file of their own: the rows that need one are left out
         // (a shortcut, running as administrator, compressing, tags, the Shelf, the terminal...), and the few that make sense take an
         // extracted copy first (the desktop background, installing a font). Copying out, dragging out, renaming and deleting inside work.
-        let in_archive = items.iter().any(|p| crate::archive_view::split(p).is_some() && !p.exists());
+        let in_archive = !is_adb && items.iter().any(|p| crate::archive_view::split(p).is_some() && !p.exists());
         let mut v: Vec<Item> = Vec::new();
         let mut demoted: Vec<Item> = Vec::new();
         let push_opt = |id: &str, item: Item, main: &mut Vec<Item>, more: &mut Vec<Item>| {
@@ -432,17 +441,19 @@ impl FolderView {
         };
 
         let open_icon = if explorer_theme {
-            items
-                .first()
-                .and_then(|path| {
-                    let parsing = path.to_string_lossy();
-                    self.images.update(cx, |images, cx| images.shell_icon_ui(&parsing, 16, cx))
+            (!is_adb)
+                .then(|| {
+                    items.first().and_then(|path| {
+                        let parsing = path.to_string_lossy();
+                        self.images.update(cx, |images, cx| images.shell_icon_ui(&parsing, 16, cx))
+                    })
                 })
+                .flatten()
                 .map(MenuIcon::Image)
                 // Settings › "Windows' icons while pictures load": while that one is on its way, the icon its row shows (one per type,
                 // most often at hand already), or none; never ours
                 .or_else(|| {
-                    let first_is_dir = single_dir || items.first().is_some_and(|p| p.is_dir());
+                    let first_is_dir = single_dir || (!is_adb && items.first().is_some_and(|p| p.is_dir()));
                     if !crate::settings::windows_placeholder_icons_for(first_is_dir) {
                         return None;
                     }
@@ -525,7 +536,7 @@ impl FolderView {
                 }));
             }
         }
-        if has_files {
+        if has_files && !is_adb {
             let icon = icon(L::LayoutGrid);
             v.push(Item::Sub { hint: None,
                 mnemonic: None,
@@ -535,7 +546,7 @@ impl FolderView {
                 click: None,
             });
         }
-        if explorer_theme && rf_win::clipboard::can_paste() {
+        if explorer_theme && !is_adb && rf_win::clipboard::can_paste() {
             v.push(
                 Item::action(
                     t!("Yapıştır"),
@@ -582,7 +593,7 @@ impl FolderView {
         // The commands seldom needed come with Shift held (Shift+right-click, Shift+F10), as Explorer's extended commands do, or always
         // with Settings › General › "Always show every command" (the full menus are long).
         let full = shift_down() || cx.global::<crate::settings::Settings>().menu_show_all;
-        if full && !in_archive {
+        if full && !in_archive && !is_adb {
             v.push(Item::action(t!("Çoğalt"), icon(L::CopyPlus), act(me, |v, _, cx| v.duplicate_selected(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+Alt+D", cx)));
             // which programs hold these open (the reason a delete or a move says another program uses a file)
             let held = items.to_vec();
@@ -590,11 +601,11 @@ impl FolderView {
             // past the Recycle Bin, as Shift+Delete (issue 458: it was only the shortcut)
             v.push(Item::action(t!("Kalıcı olarak sil"), icon(L::TrashOff), act(me, |v, w, cx| v.delete_selected(true, w, cx))).hint(crate::keymap_editor::menu_keys("Shift+Del", cx)));
         }
-        if (full || mp.in_more("create_shortcut")) && mp.create_shortcut && !in_archive {
+        if (full || mp.in_more("create_shortcut")) && mp.create_shortcut && !in_archive && !is_adb {
             let link_items = items.to_vec();
             push_opt("create_shortcut", Item::action(t!("Kısayol oluştur"), icon(L::Link), move |_, _| create_shortcuts(link_items.clone())), &mut v, &mut demoted);
         }
-        if full && !self.is_search() && !in_archive {
+        if full && !self.is_search() && !in_archive && !is_adb {
             let sel = items.to_vec();
             v.push(Item::action(t!("Seçimle klasör oluştur"), icon(L::FolderInput), act(me, move |v, _, cx| v.folder_with_selection(sel.clone(), cx))));
         }
@@ -617,7 +628,7 @@ impl FolderView {
             None => {}
         }
         // a folder of the user's own in the sidebar's Drives section (issue 408)
-        if full && single_dir && crate::archive_view::split(&target_dir).is_none() && target_dir.parent().is_some() {
+        if full && single_dir && !is_adb && crate::archive_view::split(&target_dir).is_none() && target_dir.parent().is_some() {
             let d = target_dir.clone();
             let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&d);
             let label = if listed { t!("Sürücüler bölümünden kaldır") } else { t!("Sürücüler bölümüne ekle") };
@@ -637,7 +648,7 @@ impl FolderView {
             v.push(Item::action(label, icon(L::AtSign), move |w, cx| crate::aliases::edit_dialog(d.clone(), w, cx)));
         }
         // leave a folder (a build output, a huge cache) out of the search index
-        if full && single_dir && cx.global::<crate::settings::Settings>().name_index && crate::archive_view::split(&target_dir).is_none() {
+        if full && single_dir && !is_adb && cx.global::<crate::settings::Settings>().name_index && crate::archive_view::split(&target_dir).is_none() {
             let key = target_dir.to_string_lossy().trim_end_matches('\\').to_string();
             let out = cx.global::<crate::settings::Settings>().index_excluded.iter().any(|e| e.eq_ignore_ascii_case(&key));
             v.push(
@@ -654,13 +665,13 @@ impl FolderView {
                 .checked(out),
             );
         }
-        if single_dir && show_flatten && !in_archive {
+        if single_dir && show_flatten && !in_archive && !is_adb {
             let d = target_dir.clone();
             v.push(Item::action(t!("Klasörü düzleştir"), icon(L::FolderTree), act(me, move |v, w, cx| v.flatten_folder(d.clone(), w, cx))));
         }
         // type-specific actions (Files: rotate, set as background, install font, run as administrator)
         let type_from = v.len();
-        if !items.is_empty() && items.iter().all(|p| rf_win::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
+        if !is_adb && !items.is_empty() && items.iter().all(|p| rf_win::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
             // one row, two halves: left and right; two rows when the two names are too long to share one (issue 1145: in Polish
             // "Obróć w lewo" stood cut off beside "Obróć w prawo")
             let (left, right) = (t!("Sola döndür"), t!("Sağa döndür"));
@@ -674,7 +685,7 @@ impl FolderView {
                 v.push(Item::action(right, icon(L::RotateCwSquare), act(me, |v, w, cx| v.rotate_selection(true, w, cx))));
             }
         }
-        if items.len() == 1 {
+        if !is_adb && items.len() == 1 {
             let p = items[0].clone();
             if rf_win::fileactions::is_image(&p) {
                 v.push(Item::action(t!("Masaüstü arka planı yap"), icon(L::Monitor), move |_, _| {
@@ -732,7 +743,7 @@ impl FolderView {
                 }
             }
         }
-        if !items.is_empty() && items.iter().all(|p| rf_win::fileactions::is_font(p)) {
+        if !is_adb && !items.is_empty() && items.iter().all(|p| rf_win::fileactions::is_font(p)) {
             let fonts = items.to_vec();
             v.push(Item::action(t!("Yazı tipini yükle"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
@@ -751,7 +762,7 @@ impl FolderView {
         }
         // Print, for files Windows has a print command for (issue 1125; a switch in Settings, off by default). Looked up for a short
         // selection only: each file's type is asked.
-        if mp.print && !in_archive && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_win::fileactions::has_verb(p, "print")) {
+        if mp.print && !in_archive && !is_adb && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_win::fileactions::has_verb(p, "print")) {
             let files = items.to_vec();
             push_opt(
                 "print",
@@ -771,7 +782,7 @@ impl FolderView {
         v.push(Item::Separator);
 
         // archives
-        if mp.compress && !in_archive {
+        if mp.compress && !in_archive && !is_adb {
             let compress_icon = icon(L::Archive);
             let quick = cx.global::<crate::settings::Settings>().quick_compress;
             let quick_items = items.to_vec();
@@ -785,11 +796,12 @@ impl FolderView {
         }
         // the converter's rows (pictures, archives, text and documents, PDF pages, tables, audio, video): the same rows the convert
         // ring offers while dragging
-        if mp.convert && !in_archive && let Some(rows) = convert_rows(items).or_else(|| folder_convert_rows(items)) {
+        if mp.convert && !in_archive && !is_adb && let Some(rows) = convert_rows(items).or_else(|| folder_convert_rows(items)) {
             push_opt("convert", Item::sub(t!("Dönüştür"), icon(L::Replace), rows), &mut v, &mut demoted);
         }
         // a .torrent file, with HyperDownload installed: downloaded next to it
-        if items.len() == 1
+        if !is_adb
+            && items.len() == 1
             && items[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent"))
             && items[0].is_file()
             && crate::addons::installed(crate::hyperdownload::ID).is_some()
@@ -801,7 +813,7 @@ impl FolderView {
             }));
         }
         let extract_from = v.len();
-        if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
+        if mp.compress && !is_adb && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
             use crate::status_center::ExtractTo;
             let list = items.to_vec();
             let sub_items = extract_menu(items);
@@ -840,7 +852,7 @@ impl FolderView {
         if mp.select {
             push_opt("select", Item::sub(t!("Seç"), icon(L::SquareCheck), select_items(me, true, self.is_compared(), cx)), &mut v, &mut demoted);
         }
-        if (full || mp.in_more("shelf")) && mp.shelf && !in_archive {
+        if (full || mp.in_more("shelf")) && mp.shelf && !in_archive && !is_adb {
             let shelf_items = items.to_vec();
             push_opt(
                 "shelf",
@@ -849,7 +861,7 @@ impl FolderView {
                 &mut demoted,
             );
         }
-        if !in_archive && crate::ferry::running(cx) {
+        if !in_archive && !rf_win::adb::is_adb(dir) && crate::ferry::running(cx) {
             v.push(Item::sub(t!("Ferry ile gönder"), icon(L::Send), crate::ferry::menu_items(items, cx)));
         }
         if !self.is_search() && !in_archive && crate::bulk_rename::can_bulk_rename(items) {
@@ -859,10 +871,10 @@ impl FolderView {
         // "Move to a folder": the selection into one of this folder's own folders, or into a new one made for it, without opening
         // the folder or cutting and pasting. Only in a plain folder: search results come from many folders, and an FTP server or a
         // server's list of shares takes no move (as the other pane's move does not). A switch in Settings, off by default
-        if mp.move_to && !in_archive && matches!(self.location(), Location::Path(_)) && !rf_win::ftp::is_ftp(dir) && rf_win::network::server_root(dir).is_none() {
+        if mp.move_to && !in_archive && matches!(self.location(), Location::Path(_)) && !rf_win::ftp::is_ftp(dir) && !is_adb && rf_win::network::server_root(dir).is_none() {
             push_opt("move_to", Item::sub(t!("Klasöre taşı"), icon(L::FolderInput), self.move_to_items(me, dir, items)), &mut v, &mut demoted);
         }
-        if self.dual && !in_archive {
+        if self.dual && !in_archive && !rf_win::adb::is_adb(dir) {
             let (c, m) = (items.to_vec(), items.to_vec());
             v.push(
                 Item::action(t!("Diğer panele kopyala"), icon(L::CopyPlus), act(me, move |_, _, cx| cx.emit(FolderEvent::ToOtherPane(Transfer::Copy, c.clone()))))
@@ -915,15 +927,23 @@ impl FolderView {
             demoted.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
         }
         own_access_keys(&mut demoted);
-        let more_fallback = (!demoted.is_empty()).then(|| Rc::new(demoted.clone()));
-        v.push(Item::Separator);
-        v.push(Item::Sub { hint: (!full).then(|| "Shift".into()),
-            mnemonic: None,
-            label: t!("Diğer seçenekleri göster").into(),
-            icon: icon(L::Ellipsis),
-            items: Sub::Pending { key: "more", fallback: more_fallback },
-            click: None,
-        });
+        if is_adb {
+            // (no Windows shell items on a phone over ADB: no "Show more options", its commands stand in the menu, issue 1677)
+            if !demoted.is_empty() {
+                v.push(Item::Separator);
+                v.extend(demoted.drain(..));
+            }
+        } else {
+            let more_fallback = (!demoted.is_empty()).then(|| Rc::new(demoted.clone()));
+            v.push(Item::Separator);
+            v.push(Item::Sub { hint: (!full).then(|| "Shift".into()),
+                mnemonic: None,
+                label: t!("Diğer seçenekleri göster").into(),
+                icon: icon(L::Ellipsis),
+                items: Sub::Pending { key: "more", fallback: more_fallback },
+                click: None,
+            });
+        }
         if explorer_theme && mp.properties && !props_in_more {
             v.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
         }
@@ -933,7 +953,7 @@ impl FolderView {
         } else if props_in_more {
             quick.retain(|q| q.icon != L::Wrench);
         }
-        if in_archive {
+        if in_archive || is_adb {
             // (Windows' share sheet needs real files)
             quick.retain(|q| q.icon != L::Share2);
         }
@@ -995,11 +1015,14 @@ impl FolderView {
         if redo.is_some() {
             v.push(Item::action(redo_text(redo), icon(L::Redo2), |_, cx| crate::undo::redo(cx)).hint(crate::keymap_editor::menu_keys("Ctrl+Y", cx)));
         }
-        let fallback = Rc::new(own_new_items(me));
-        v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) }, click: None });
+        let is_adb = rf_win::adb::is_adb(dir);
+        if !is_adb {
+            let fallback = Rc::new(own_new_items(me));
+            v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) }, click: None });
+        }
         // (the archive's top level is the archive FILE, which exists: only a real folder is not inside one, issue 447)
         let in_archive = crate::archive_view::split(dir).is_some() && !dir.is_dir();
-        if !in_archive {
+        if !in_archive && !is_adb {
             v.push(Item::action(t!("Kısayol yapıştır"), icon(L::ClipboardPaste), act(me, |v, w, cx| v.paste_shortcuts(w, cx))).enabled(rf_win::clipboard::has_files()));
         }
         // HyperDownload installed: a link downloaded into this folder (it was only in the command palette)
@@ -1051,7 +1074,7 @@ impl FolderView {
             v.push(Item::action(t!("Klasörü düzenle"), icon(L::WandSparkles), move |w, cx| crate::organizer::organize_folder(d.clone(), w, cx)));
         }
         // Git (Files: initialize / clone from the folder background)
-        if !self.is_search() && !crate::archive_view::is_browsable_path(dir) && mp.git_menu {
+        if !self.is_search() && !crate::archive_view::is_browsable_path(dir) && !rf_win::ftp::is_remote(dir) && mp.git_menu {
             let mut git_items = Vec::new();
             // (inside a repository there is nothing to start and nothing to clone into: issue 1923 found "Clone repository" offered
             // in a folder that is already one; the submenu then only shows when it has something to offer)
@@ -1074,9 +1097,17 @@ impl FolderView {
             demoted.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.folder_properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
         }
         own_access_keys(&mut demoted);
-        let more_fallback = (!demoted.is_empty()).then(|| Rc::new(demoted.clone()));
-        v.push(Item::Separator);
-        v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: icon(L::Ellipsis), items: Sub::Pending { key: "more", fallback: more_fallback }, click: None });
+        if is_adb {
+            // (no Windows shell items on a phone over ADB: no "Show more options", its commands stand in the menu, issue 1677)
+            if !demoted.is_empty() {
+                v.push(Item::Separator);
+                v.extend(demoted.drain(..));
+            }
+        } else {
+            let more_fallback = (!demoted.is_empty()).then(|| Rc::new(demoted.clone()));
+            v.push(Item::Separator);
+            v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Diğer seçenekleri göster").into(), icon: icon(L::Ellipsis), items: Sub::Pending { key: "more", fallback: more_fallback }, click: None });
+        }
         let mut v = if demoted.is_empty() { v } else { crate::fluent_menu::without_stray_separators(v) };
         own_access_keys(&mut v);
         (Menu { quick, items: v }, demoted)
@@ -1084,6 +1115,9 @@ impl FolderView {
 
     /// F2 from the menu: bulk rename for several items, inline for one.
     pub(crate) fn rename_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_read_only(cx) {
+            return;
+        }
         // (Home's recent item has no row to rename in: the rename dialog)
         if self.selection_paths().len() > 1 || self.home_target().is_some() {
             cx.emit(FolderEvent::BulkRename(self.selection_paths()));
@@ -1094,6 +1128,10 @@ impl FolderView {
 
     /// Windows' share sheet for the selection, over this window (`rf_win::share`: the context menu's verb failed, issue 48).
     pub(crate) fn share(&self, window: &Window, cx: &mut App) {
+        if self.location().path().is_some_and(rf_win::adb::is_adb) {
+            crate::shell_view::adb_read_only_notice(cx);
+            return;
+        }
         crate::share::open(crate::look::window::hwnd_of(window), self.selection_paths(), cx);
     }
 
@@ -1278,6 +1316,10 @@ impl FolderView {
         let items = match which {
             BarMenu::New => {
                 let Some(dir) = self.current_dir() else { return };
+                if rf_win::adb::is_adb(&dir) {
+                    crate::shell_view::adb_read_only_notice(cx);
+                    return;
+                }
                 let menu = Menu { quick: Vec::new(), items: own_new_items(&me) };
                 let view = if original_icons {
                     fluent_menu::show_context_original_icons(menu, pos, window, cx)
@@ -1308,11 +1350,19 @@ impl FolderView {
                 if sel.is_empty() {
                     return;
                 }
+                if sel.first().is_some_and(|p| rf_win::adb::is_adb(p)) {
+                    crate::shell_view::adb_read_only_notice(cx);
+                    return;
+                }
                 compress_menu(&sel)
             }
             BarMenu::Extract => {
                 let sel = self.selection_paths();
                 if sel.is_empty() || !sel.iter().all(|p| rf_archive::is_supported(p)) {
+                    return;
+                }
+                if sel.first().is_some_and(|p| rf_win::adb::is_adb(p)) {
+                    crate::shell_view::adb_read_only_notice(cx);
                     return;
                 }
                 extract_menu(&sel)
@@ -2638,6 +2688,7 @@ mod terminal_tests {
         assert!(!can_open_terminal(&archive), "an archive's top level");
         assert!(!can_open_terminal(&archive.join("inside")), "a folder inside it");
         assert!(!can_open_terminal(Path::new("ftp://example.com/pub")));
+        assert!(!can_open_terminal(Path::new("adb://SER/sdcard")));
         assert!(!can_open_terminal(Path::new(r"\\server")), "a server's list of shares");
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -79,6 +79,85 @@ pub fn ask(q: Question, view: WeakEntity<FolderView>, window: &mut Window, cx: &
     }
 }
 
+/// An FTP server refused the sign-in (issue 2149: a university's server showed only "network error"): its user name, then its
+/// password, in the app's own dialogs. They are kept for this session only (`rf_win::ftp::set_login`), never in the address, and
+/// the folder is listed again.
+pub fn ftp_login(url: String, wrong: bool, view: WeakEntity<FolderView>, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let host = rf_win::ftp::FtpUrl::parse(&url).map(|u| u.host).unwrap_or_default();
+    let msg = if wrong {
+        t!("The user name or the password was not accepted. Try again.")
+    } else {
+        t!("This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved.")
+    };
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    let tx = std::rc::Rc::new(std::cell::Cell::new(Some(tx)));
+    let title = format!("{} — {host}", t!("Kullanıcı adı"));
+    let name_view = view.clone();
+    crate::prompt::show(
+        title,
+        Some(msg.to_string()),
+        Some((rf_win::ftp::user_of(&url).unwrap_or_default(), t!("Kullanıcı adı").to_string())),
+        vec![
+            Button::new(t!("Tamam"), Kind::Primary, move |text, window, cx| {
+                let user = text.unwrap_or_default().trim().to_string();
+                if user.is_empty() {
+                    return Err(t!("Kullanıcı adı boş olamaz").to_string());
+                }
+                if let Some(tx) = tx.take() {
+                    let _ = tx.send(());
+                }
+                // (the password's dialog opens once this one is put away)
+                let (url, host, view) = (url.clone(), host.clone(), name_view.clone());
+                window.defer(cx, move |window, cx| ftp_password(url, host, user, view, window, cx));
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if rx.await.is_err() {
+            cancelled(&view, cx);
+        }
+    })
+    .detach();
+}
+
+/// The second step of [`ftp_login`]: the password for `user`.
+fn ftp_password(url: String, host: String, user: String, view: WeakEntity<FolderView>, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    let tx = std::rc::Rc::new(std::cell::Cell::new(Some(tx)));
+    let on_ok = view.clone();
+    crate::prompt::show_secret(
+        format!("{} — {user}@{host}", t!("Parola")),
+        None,
+        t!("Parola").to_string(),
+        vec![
+            Button::new(t!("Tamam"), Kind::Primary, move |text, _, cx| {
+                if let Some(tx) = tx.take() {
+                    let _ = tx.send(());
+                }
+                // (an empty password is a real one on some servers: it is sent as typed)
+                rf_win::ftp::set_login(&url, user.clone(), text.unwrap_or_default());
+                let _ = on_ok.update(cx, |v, cx| v.refresh(cx));
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if rx.await.is_err() {
+            cancelled(&view, cx);
+        }
+    })
+    .detach();
+}
+
 /// The folder of a question answered "no" or put away: it says so, in place of "waiting for an answer".
 fn cancelled(view: &WeakEntity<FolderView>, cx: &mut AsyncApp) {
     let _ = view.update(cx, |v, cx| v.show_error(t!("Sign-in cancelled. Refresh to try again.").to_string(), cx));

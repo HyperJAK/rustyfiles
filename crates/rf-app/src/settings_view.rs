@@ -3890,12 +3890,38 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Önizlemenin altında türü, boyutu, tarihleri ve konumu gösterir")),
         sw("preview-details", p, s.preview_details, |s, v| s.preview_details = v),
     )));
+    // (issue 1165)
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::FileText,
+        t!("PDF'leri önizlemede kendi görüntüleyicimizle göster"),
+        Some(t!("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır")),
+        sw("preview-own-pdf", p, s.preview_own_pdf, |s, v| s.preview_own_pdf = v),
+    )));
+    // (issue 784)
+    if s.preview_details {
+        v.push((ag(AppearanceGroup::Preview), card(
+            p,
+            L::Hash,
+            t!("Önizlemede hash düğmesini gizle"),
+            Some(t!("Karmalar Özellikler'de kalır")),
+            sw("preview-hide-hash", p, s.preview_hide_hash, |s, v| s.preview_hide_hash = v),
+        )));
+    }
     v.push((ag(AppearanceGroup::Preview), card(
         p,
         L::Play,
         t!("Auto-play videos in preview"),
         Some(t!("Automatically start playing video files when selected in the preview pane")),
         sw("preview-autoplay-video", p, s.preview_autoplay_video, |s, v| s.preview_autoplay_video = v),
+    )));
+    // (issue 1915: the diff of two selected files in the pane, without pressing its Compare button each time)
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::Columns2,
+        t!("İki dosyanın farkını önizlemede göster"),
+        Some(t!("İki dosya seçiliyken önizleme bölmesi, birinin önizlemesi yerine aralarındaki farkı gösterir")),
+        sw("preview-pair-diff", p, s.preview_pair_diff, |s, v| s.preview_pair_diff = v),
     )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
@@ -3920,6 +3946,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Klasör boyutu yalnızca istenince"),
         Some(t!("Önizleme seçilen klasörün boyutunu kendiliğinden hesaplamaz; altındaki Boyutu hesapla düğmesine basılınca hesaplar")),
         sw("preview-folder-size", p, s.preview_folder_size_on_request, |s, v| s.preview_folder_size_on_request = v),
+    )));
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::Pencil,
+        t!("Önizlemede metni düzenle"),
+        Some(t!("Markdown ve düz metin dosyaları önizleme panelinde düzenlenebilir; varsayılan kapalıdır")),
+        sw("preview-edit-text", p, s.preview_edit_text, |s, v| s.preview_edit_text = v),
     )));
     // the sidebar's rows and the tabs with Windows' own pictures, as the Explorer look has them (issue 1211); that look has them anyway
     if !s.windows_file_explorer_theme {
@@ -4694,6 +4727,30 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(p, L::Image, t!("Küçük resimleri göster"), None, sw("thumbs", p, s.show_thumbnails, |s, v| s.show_thumbnails = v)));
     if s.show_thumbnails {
         v.push(card(p, L::List, t!("Liste düzeninde de küçük resim göster"), None, sw("thumbs-list", p, s.list_thumbnails, |s, v| s.list_thumbnails = v)));
+        // (issue 2725)
+        v.push(card(
+            p,
+            L::Image,
+            t!("Sağlayıcısı olan türlerde Windows'un küçük resimlerini kullan"),
+            Some(t!("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)")),
+            sw("thumbs-shell-first", p, s.shell_thumbnails_first, |s, v| s.shell_thumbnails_first = v),
+        ));
+        // (issue 1745)
+        v.push(card(
+            p,
+            L::Cloud,
+            t!("Yalnızca çevrimiçi dosyalara küçük resim göster"),
+            Some(t!("OneDrive ve Google Drive dosyalarının küçük resmi Gezgin'deki gibi Windows'tan istenir")),
+            sw("thumbs-cloud", p, s.cloud_thumbnails, |s, v| s.cloud_thumbnails = v),
+        ));
+        // (issue 2542)
+        v.push(card(
+            p,
+            L::Image,
+            t!("Küçük resimleri büyütme"),
+            Some(t!("Kutusundan küçük bir resim kendi boyutunda, ortada gösterilir")),
+            sw("thumbs-actual-size", p, s.small_pictures_actual_size, |s, v| s.small_pictures_actual_size = v),
+        ));
     }
     let placeholder_choices = || {
         vec![
@@ -5466,7 +5523,38 @@ fn dev(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("git-integration", p, s.git_integration, |s, v| s.git_integration = v),
         ),
         git_card(p, s, cx),
+        card(
+            p,
+            L::Usb,
+            t!("Browse Android devices over ADB (adb://)"),
+            Some(t!("Lists and opens files on Android devices through the local ADB server (127.0.0.1:5037) at adb://. While off, rustyfiles never connects to ADB or starts adb.")),
+            sw("adb-enabled", p, s.adb_enabled, |s, v| s.adb_enabled = v),
+        ),
+        adb_card(p, s),
     ]
+}
+
+/// Optional `adb` executable (`Settings::adb_path`) used only when `adb_enabled` is on and `127.0.0.1:5037` is not running yet.
+/// Never starts `adb` while drawing Settings (issue 1677).
+fn adb_card(p: &Palette, s: &Settings) -> AnyElement {
+    let label = if s.adb_path.is_empty() {
+        t!("Automatic: adb on PATH (started only when needed)").to_string()
+    } else {
+        s.adb_path.clone()
+    };
+    card(
+        p,
+        L::SquareTerminal,
+        "ADB",
+        Some(&label),
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .justify_end()
+            .child(button("adb-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Select ADB program"), PickTarget::Adb)))
+            .child(button("adb-reset", p, t!("Otomatik"), |_, cx| settings::update(cx, |s| s.adb_path.clear())))
+            .into_any_element(),
+    )
 }
 
 /// The program every Git command runs: `git` from the PATH, or any one through "Browse" (another Git, `wslgit.exe`), with the version
@@ -5905,6 +5993,10 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::List, t!("Metinde satır numaraları"), Some(t!("Önizlemede Alt+L")), lsw("look-lines", p, l.look_text_line_numbers, |s, v| s.look_text_line_numbers = v)),
         card(p, L::TextAlignJustify, t!("Metinde sözcük kaydırma"), Some(t!("Önizlemede Alt+Z")), lsw("look-wrap", p, l.look_text_wrap, |s, v| s.look_text_wrap = v)),
         card(p, L::Pencil, t!("Önizlemede düzenleme"), Some(t!("Yalnız Markdown ve düz metin")), lsw("look-edit", p, l.look_edit_enabled, |s, v| s.look_edit_enabled = v)),
+        // (issue 1838: the dark margin around PDF pages)
+        card(p, L::FileText, t!("PDF sayfalarını çerçevesiz göster"), Some(t!("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz")), lsw("look-pdf-no-frame", p, l.look_pdf_no_frame, |s, v| s.look_pdf_no_frame = v)),
+        // (issue 1812)
+        card(p, L::Folder, t!("Klasörün içindekileri listele"), Some(t!("Bir klasörde Boşluk, kartın altında öğelerini de gösterir")), lsw("look-folder-items", p, l.look_folder_items, |s, v| s.look_folder_items = v)),
     ]);
     // text font and size
     let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };
@@ -6911,6 +7003,7 @@ enum PickTarget {
     TextEditor,
     Git,
     QuickLook,
+    Adb,
 }
 
 /// Shows a notice on the window the user clicked in. The file dialog belongs to the shell thread and its hidden owner so by the
@@ -6947,6 +7040,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         PickTarget::TextEditor => 5,
         PickTarget::Git => 6,
         PickTarget::QuickLook => 7,
+        PickTarget::Adb => 8,
     };
     rf_win::sta::run(move |owner| {
         use rf_win::dialogs::{Pick, pick};
@@ -6955,7 +7049,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         }
         let r = match kind {
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
-            1 | 4 | 5 | 6 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
+            1 | 4 | 5 | 6 | 8 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
             7 => pick(owner, &title, Pick::File { filters: &[("QuickLook", "QuickLook.exe")] }),
             2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
@@ -6984,6 +7078,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 rf_win::git_program::forget(&program);
                 settings::update(cx, |s| s.git_path = program)
             }
+            8 => settings::update(cx, |s| s.adb_path = path.display().to_string()),
             2 => {
                 let s = cx.global::<Settings>().clone();
                 // (the Open / Save dialog choice is in the registry, and profile paths name this PC's folders: issue 432)
@@ -7084,6 +7179,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
 /// What the import question calls a key of [`crate::settings_transfer::PROGRAM_KEYS`].
 fn program_key_name(key: &str) -> &'static str {
     match key {
+        "adb_path" => t!("ADB program"),
         "git_path" => t!("Git programı"),
         "ide_path" => t!("Kod düzenleyici"),
         "terminal_path" => t!("Terminal"),

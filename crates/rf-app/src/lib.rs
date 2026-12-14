@@ -1015,7 +1015,7 @@ pub fn main() {
             start = Some(Location::Shell { parsing: place.parsing, name: place.name });
         } else {
             // a network server root (\\nas) isn't a "directory" to Rust, but we browse its shares
-            // (an FTP address is browsed here too: it went to Explorer)
+            // (a remote address like ftp://, sftp:// or adb:// is browsed here too: otherwise it went to Explorer)
             let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some() || rf_win::ftp::is_remote(std::path::Path::new(&arg));
             let is_dir = if shell_namespace {
                 Some(false)
@@ -1315,6 +1315,7 @@ pub fn main() {
         cx.on_keyboard_layout_change(actions::rebind).detach();
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        image_cache::follow_file_associations(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_place(settings_nav::place_from_arg(page), cx);
         }

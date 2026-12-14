@@ -169,12 +169,47 @@ pub fn stand_in(is_dir: bool, ext: &str) -> std::path::PathBuf {
     })
 }
 
+/// Settings › "Windows' thumbnails where a provider is installed" (issue 2725), off by default.
+static SHELL_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on or off leaving every type with a registered thumbnail provider to the shell (issue 2725).
+pub fn set_shell_first(on: bool) {
+    SHELL_FIRST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether `path`'s thumbnail is left to the shell and Windows' own thumbnail cache: the setting is on and its type has a thumbnail
+/// provider (Icaros, SageThumbs, Adobe's, Windows' own for pictures and videos; `has_provider`).
+///
+/// WHY (issue 2725: "I'd like one thumbnail cache for the whole system"). JPEG, RAW, video, PSD and SVG were made by our own readers
+/// before the shell was asked, so a cache Windows already holds (filled by a preloader, or by Explorer) was never read and never
+/// added to, and a folder of big PSDs was slow on every first visit although Icaros had them all.
+fn shell_first(path: &Path) -> bool {
+    SHELL_FIRST.load(std::sync::atomic::Ordering::Relaxed)
+        && !path.is_dir()
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| has_provider(&e.to_ascii_lowercase()))
+}
+
+/// A file whose contents are not on this PC (an online-only OneDrive or Google Drive file), read from its attributes alone: no
+/// handle is opened, as one could make the file download.
+///
+/// WHY (issue 1745): with Settings' cloud thumbnails on, such a file is asked of the shell, which asks the sync program as Explorer
+/// does. Our own readers and our disk cache read the file or open it, so they are left out for it.
+pub(crate) fn cloud_only(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN, GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+    let w = wide(path);
+    let a = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
+    a != INVALID_FILE_ATTRIBUTES && a & (FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0) != 0
+}
+
 pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     if path.starts_with(stand_in_dir()) && !path.exists() {
         let _ = std::fs::create_dir_all(stand_in_dir());
         let _ = if path.file_name().is_some_and(|n| n == "folder") { std::fs::create_dir(path) } else { std::fs::write(path, b"") };
     }
-    if matches!(kind, Kind::Thumbnail) {
+    let cloud = matches!(kind, Kind::Thumbnail | Kind::ThumbnailOnly) && cloud_only(path);
+    // (with the setting on, a type that has a thumbnail provider goes straight to the shell, issue 2725; an online-only file always
+    // does, issue 1745)
+    if matches!(kind, Kind::Thumbnail) && !cloud && !shell_first(path) {
         if let Some(b) = design_thumbnail(path, size) {
             return Ok(b);
         }
@@ -217,6 +252,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // one slot every plain folder shares, and a NAS's `#recycle` with the Recycle Bin in its desktop.ini gave all of them that icon
     // (issue 917).
     if matches!(kind, Kind::Icon | Kind::Thumbnail)
+        && !cloud
         && std::fs::metadata(path).is_ok_and(|m| folder_has_own_icon(std::os::windows::fs::MetadataExt::file_attributes(&m)))
         && let Some((file, index)) = crate::folder_custom::folder_icon(path)
     {
@@ -268,7 +304,9 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                 // A common picture the shell gives no thumbnail for is decoded here before it falls back to its icon (issue 1440:
                 // some JPGs and PNGs showed only their icon on one PC, where Windows' own thumbnail of them failed: thumbnails
                 // switched off in Explorer, or a broken codec installed over Windows' own). The same file gets a thumbnail here.
+                // (not an online-only file: decoding it here would download it, issue 1745)
                 if is_common_picture(path)
+                    && !cloud_only(path)
                     && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
                 {
                     return Ok(b);
@@ -290,6 +328,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // folder in it: such a folder gets its icon instead.
     if matches!(kind, Kind::Thumbnail)
         && r.as_ref().is_ok_and(|b| b.data.chunks_exact(4).all(|p| p[3] == 255))
+        && !cloud_only(path)
         && std::fs::metadata(path).is_ok_and(|m| m.is_dir())
     {
         let hbmp = unsafe { factory.GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)? };
@@ -603,6 +642,10 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
         return make_or_read(&r);
     }
     let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+    // (Windows keeps these itself: no second copy in our files, and none made by our readers served in their place, issue 2725)
+    if matches!(req.kind, Kind::Thumbnail | Kind::ThumbnailOnly) && (shell_first(&req.path) || cloud_only(&req.path)) {
+        return make();
+    }
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,

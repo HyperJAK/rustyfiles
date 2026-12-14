@@ -492,6 +492,41 @@ fn entry_heat(e: &Entry, now: i64, dark: bool) -> Option<Hsla> {
     heat_fill(e.modified_ms.max(e.created_ms), now, dark)
 }
 
+/// The icon, colour and text of one sync state (issue 2198): the Status column's cell and the badge beside the name say the
+/// same thing, and the picture and tone come from `rf_core::syncstate`.
+fn sync_look(state: rf_core::syncstate::SyncState, p: &Palette) -> (Option<L>, Hsla, SharedString) {
+    use rf_core::syncstate::{BadgeIcon as I, BadgeTone as T, SyncState as S};
+    let text: SharedString = match state {
+        S::None => return (None, p.text_tertiary, "".into()),
+        S::Synced => t!("Bu cihazda kullanılabilir"),
+        S::Pinned => t!("Her zaman bu cihazda"),
+        S::OnlineOnly => t!("Yalnızca çevrimiçi"),
+        S::Excluded => t!("Eşitleme dışında"),
+        S::Pending => t!("Eşitleme bekliyor"),
+        S::Syncing => t!("Eşitleniyor"),
+        S::Error => t!("Eşitleme hatası"),
+    }
+    .into();
+    let Some(badge) = state.badge() else { return (None, p.text_tertiary, text) };
+    let icon = match badge.icon {
+        I::Cloud => L::Cloud,
+        I::CloudDownload => L::CloudDownload,
+        I::Check => L::CircleCheck,
+        I::Pin => L::Pin,
+        I::Sync => L::RefreshCw,
+        I::Alert => L::CircleAlert,
+        I::Slash => L::CircleSlash,
+    };
+    let color = match badge.tone {
+        T::Accent => p.accent,
+        T::Muted => p.text_tertiary,
+        T::Success => gpui_kit::rgb(0x2EA043).into(),
+        T::Warning => p.text_secondary,
+        T::Danger => p.danger,
+    };
+    (Some(icon), color, text)
+}
+
 /// One line of the GROUPED Grid (issue 130: "grouping is only drawn in the Details view"). The list draws lines of one height,
 /// so the grouped Grid is made of slices one group header high: a header is one slice, a row of tiles spans `grid_slices().0`
 /// of them, each slice showing its part of the row.
@@ -651,6 +686,8 @@ pub enum FolderEvent {
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
     SftpQuestion(rf_win::sftp::Question),
+    /// An FTP server refused the anonymous sign-in, or the one typed (`true`): ask for a user name and password (issue 2149).
+    FtpLogin(String, bool),
     /// Open/Save dialog: files were opened (double click, Enter): they are the answer.
     Picked(Vec<PathBuf>),
     /// Settings → "Typing filters this folder": a letter typed in the list opens the filter bar with it (issue 106).
@@ -1555,6 +1592,13 @@ pub struct FolderView {
     overlay_want: Vec<Arc<str>>,
     _overlay_task: Option<Task<()>>,
     overlay_soon: Option<Task<()>>,
+    /// The sync engine's transfer status (`System.SyncTransferStatus`) of the current folder's items, by name, when a cloud
+    /// item is listed (issue 2198). The Status column and the badge fold it with the attributes (`rf_core::syncstate`).
+    sync_status: Option<Arc<std::collections::HashMap<Arc<str>, u32>>>,
+    /// Set to stop the questions of a folder left.
+    sync_cancel: Arc<AtomicBool>,
+    _sync_task: Option<Task<()>>,
+    sync_soon: Option<Task<()>>,
     /// When git status was last asked for, and a later ask waiting (changes coming in fast).
     git_last: Option<Instant>,
     /// The Git program (`Settings::git_path`) the status was read with.
@@ -1943,6 +1987,10 @@ impl FolderView {
             overlay_want: Vec::new(),
             _overlay_task: None,
             overlay_soon: None,
+            sync_status: None,
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+            _sync_task: None,
+            sync_soon: None,
             git_last: None,
             git_path: prefs.git_path.clone(),
             git_soon: None,
@@ -2008,6 +2056,7 @@ impl FolderView {
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
+            Location::Path(p) if rf_win::adb::is_adb(p) => L::Usb,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
@@ -2667,7 +2716,7 @@ impl FolderView {
 
     fn refresh_git(&mut self, cx: &mut Context<Self>) {
         self.git_last = Some(Instant::now());
-        let Some(dir) = self.location().path().map(|p| p.to_path_buf()).filter(|_| !self.is_search() && cx.global::<crate::settings::Settings>().git_integration) else {
+        let Some(dir) = self.location().path().filter(|p| !rf_win::ftp::is_remote(p)).map(|p| p.to_path_buf()).filter(|_| !self.is_search() && cx.global::<crate::settings::Settings>().git_integration) else {
             self.git = None;
             return;
         };
@@ -2801,6 +2850,54 @@ impl FolderView {
         }));
     }
 
+    /// Asks for the sync transfer status of the current folder's items in the background (`rf_win::syncstatus`), after a
+    /// listing: only when a cloud item is listed (the same test the Status column makes), for a plain folder on a disk or a
+    /// share, and for a big folder's first items only (each item opens a property store on the shell thread, which the property
+    /// columns share: a whole folder of thousands would hold them up for seconds).
+    fn refresh_sync_status(&mut self, cx: &mut Context<Self>) {
+        const MOST: usize = 1_000;
+        self.sync_cancel.store(true, Ordering::Relaxed);
+        self.sync_cancel = Arc::new(AtomicBool::new(false));
+        let dir = self.location().path().map(|p| p.to_path_buf()).filter(|d| {
+            let s = d.to_string_lossy();
+            let plain = (s.len() >= 2 && s.as_bytes()[1] == b':') || (s.starts_with(r"\\") && !s.starts_with(r"\\?\"));
+            plain && !self.is_search() && !crate::nav_touch::may_hold_archive(d)
+        });
+        let cloud = self.entries.iter().any(|e| e.is_cloud_placeholder() || e.cloud || e.attrs & rf_core::syncstate::ATTR_PINNED != 0);
+        let Some(dir) = dir.filter(|_| cloud) else {
+            self.sync_status = None;
+            return;
+        };
+        let names: Vec<String> = self.entries.iter().take(MOST).map(|e| e.name.to_string()).collect();
+        let cancel = self.sync_cancel.clone();
+        let work = cx.background_spawn(async move { rf_win::syncstatus::indexes(&dir, names, cancel) });
+        self._sync_task = Some(cx.spawn(async move |this, cx| {
+            let got = work.await;
+            let _ = this.update(cx, |v, cx| {
+                let map: std::collections::HashMap<Arc<str>, u32> = got.into_iter().map(|(n, f)| (Arc::from(n), f)).collect();
+                if v.sync_status.as_ref().is_none_or(|m| **m != map) {
+                    v.sync_status = Some(Arc::new(map));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// [`Self::refresh_sync_status`] for changes on the disk: once things calm down for a moment (a sync program writes a file
+    /// and only then updates its status).
+    fn refresh_sync_status_soon(&mut self, cx: &mut Context<Self>) {
+        if self.sync_soon.is_some() {
+            return;
+        }
+        self.sync_soon = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |v, cx| {
+                v.sync_soon = None;
+                v.refresh_sync_status(cx);
+            });
+        }));
+    }
+
     /// The overlay picture over item `ei`'s icon drawn `size` wide, when another program marks it.
     fn overlay_of(&mut self, ei: u32, size: Pixels, cx: &mut Context<Self>) -> Option<Arc<gpui::RenderImage>> {
         if !cx.global::<crate::settings::Settings>().show_overlays {
@@ -2812,8 +2909,10 @@ impl FolderView {
             return None;
         }
         let e = self.entries.get(ei as usize)?;
-        // links are left out: rustyfiles draws their arrow itself
-        if !e.link && !self.overlay_asked.contains(&e.name) {
+        // links are left out (rustyfiles draws their arrow itself), but a .lnk is asked: a shortcut to a program that needs
+        // administrator rights gets the shield (issue 2189), which `rf_win::overlays` decides without asking a .lnk's handlers
+        let lnk = e.name.len() > 4 && e.name.is_char_boundary(e.name.len() - 4) && e.name[e.name.len() - 4..].eq_ignore_ascii_case(".lnk");
+        if (!e.link || lnk) && !self.overlay_asked.contains(&e.name) {
             let name = e.name.clone();
             self.overlay_asked.insert(name.clone());
             self.overlay_want.push(name);
@@ -2853,6 +2952,10 @@ impl FolderView {
         self.overlay_asked.clear();
         self.overlay_want.clear();
         self.overlay_soon = None;
+        self.sync_cancel.store(true, Ordering::Relaxed);
+        self.sync_status = None;
+        self._sync_task = None;
+        self.sync_soon = None;
         self.renaming = None;
         self.tag_paths.clear();
         self._rename_sub = None;
@@ -2868,6 +2971,9 @@ impl FolderView {
     /// slow to answer cannot hold the window: until the answer comes the folders show under their real names.
     fn warm_labels(&self, cx: &mut Context<Self>) {
         let (Location::Path(path) | Location::Search { root: path, .. }) = self.location() else { return };
+        if rf_win::ftp::is_remote(path) {
+            return;
+        }
         let paths = crate::nav_touch::label_paths(path);
         if paths.iter().all(|p| rf_win::localized::is_known(p)) {
             return;
@@ -3041,7 +3147,7 @@ impl FolderView {
         }
         let Some(path) = self.location().path().map(|p| p.to_path_buf()) else { return };
         if rf_win::ftp::is_remote(&path) {
-            return; // no change notifications over FTP; F5 refreshes
+            return; // no change notifications over remote URLs; F5 refreshes
         }
         let (tx, mut rx) = mpsc::unbounded::<Option<Vec<(String, Option<Entry>)>>>();
         // a plain folder is patched with what changed; inside an archive it is listed again
@@ -3362,12 +3468,13 @@ impl FolderView {
         let generation = self.generation;
         let cancel = self.cancel.clone();
         let (tx, mut rx) = mpsc::unbounded::<Msg>();
-        if rf_win::ftp::is_ftp(&path) {
+        if !self.is_search() && rf_win::ftp::is_remote(&path) {
+            // (for SFTP, an error may be a question for the user: the server's key, or a password; see the Done below)
             let url = path.to_string_lossy().into_owned();
             std::thread::Builder::new()
-                .name("rf-ftp".into())
+                .name("rf-remote".into())
                 .spawn(move || {
-                    let r = rf_win::ftp::list(&url).map(|es| {
+                    let r = rf_win::remote::list(&url).map(|es| {
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
@@ -3375,21 +3482,7 @@ impl FolderView {
                     let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
                 })
                 .ok();
-        } else if rf_win::sftp::is_sftp(&path) {
-            // (an error may be a question for the user: the server's key, or a password; see the Done below)
-            let url = path.to_string_lossy().into_owned();
-            std::thread::Builder::new()
-                .name("rf-sftp-list".into())
-                .spawn(move || {
-                    let r = rf_win::sftp::list(&url).map(|es| {
-                        let n = es.len();
-                        let _ = tx.unbounded_send(Msg::Batch(es));
-                        n
-                    });
-                    let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
-                })
-                .ok();
-        } else if let Some(server) = rf_win::network::server_root(&path) {
+        } else if !self.is_search() && let Some(server) = rf_win::network::server_root(&path) {
             std::thread::Builder::new()
                 .name("rf-shares".into())
                 .spawn(move || {
@@ -3406,6 +3499,13 @@ impl FolderView {
                 })
                 .ok();
         } else if let Location::Search { root, query } = self.location().clone() {
+            // Recursive search on remote URLs (`adb://`, `ftp://`) is not supported yet; finish cleanly instead of
+            // listing the folder unfiltered or waiting on Windows Search / local disk walks (issue 1677).
+            if rf_win::ftp::is_remote(&root) {
+                self.loading = false;
+                cx.notify();
+                return;
+            }
             let include_hidden = self.filter.show_hidden;
             let use_index = cx.global::<crate::settings::Settings>().search_index;
             let max_results = cx.global::<crate::settings::Settings>().search_max_results.max(1);
@@ -3738,6 +3838,10 @@ impl FolderView {
                             // an SFTP server's key to trust, or a password to type: the workspace asks, then lists again (issue 1379)
                             self.error = Some(t!("SFTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::SftpQuestion(q));
+                        } else if let Some((url, wrong)) = rf_win::ftp::login_question(&e) {
+                            // a server that wants a sign-in: the workspace asks for one, then lists again (issue 2149)
+                            self.error = Some(t!("The FTP server asks for a user name and password").to_string());
+                            cx.emit(FolderEvent::FtpLogin(url, wrong));
                         } else if e != "İptal edildi" {
                             self.error = Some(e);
                             self.offer_bitlocker_unlock(cx);
@@ -3765,6 +3869,7 @@ impl FolderView {
         if done {
             self.resort_for_sizes(cx);
             self.refresh_overlays(cx);
+            self.refresh_sync_status(cx);
             self.apply_reselect(cx);
             // a sort by tag or path makes its ranks now that the listing is complete
             self.sortx_ensure(cx);
@@ -4011,6 +4116,7 @@ impl FolderView {
         self.entries = new_entries;
         self.entries_gen += 1;
         self.refresh_overlays_soon(cx);
+        self.refresh_sync_status_soon(cx);
         if let Some(s) = sorted {
             self.sorted_cache = Some((self.sort, self.entries_gen, Arc::new(s)));
         }
@@ -4111,7 +4217,7 @@ impl FolderView {
     fn read_windows_tags(&mut self, cx: &mut Context<Self>) {
         const READ_ONLY: u32 = 0x1;
         const SYSTEM: u32 = 0x4;
-        if self.group != GroupBy::Tag {
+        if self.group != GroupBy::Tag || self.location().path().is_some_and(rf_win::ftp::is_remote) {
             return;
         }
         let dirs: Vec<PathBuf> = (0..self.entries.len() as u32)
@@ -5663,7 +5769,7 @@ impl FolderView {
         // (a folder's size for a card, and for a tile with the size line on)
         let card_dir_size: Option<String> = ((style == GridStyle::Cards || (style == GridStyle::Tiles && crate::settings::tile_size_line()))
             && self.entries[ei as usize].is_dir()
-            && !self.location().path().is_some_and(crate::archive_view::is_browsable_path))
+            && !self.location().path().is_some_and(|p| crate::archive_view::is_browsable_path(p) || rf_win::ftp::is_remote(p)))
         .then(|| self.path_of(ei))
         .flatten()
         .and_then(|path| {
@@ -5728,6 +5834,19 @@ impl FolderView {
                 let size = im.size(0);
                 let (iw, ih) = ((size.width.0 as f32).max(1.0), (size.height.0 as f32).max(1.0));
                 let (fw, fh) = if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) };
+                // A picture with fewer pixels than its box was stretched over it, blurred (issue 2542): with the setting on it keeps
+                // its own size, centred. Pictures only: an icon handed back in a picture's place stays the tile's size. The shell
+                // hands a thumbnail back at the size asked or bigger, so one that comes smaller is the picture's own size.
+                let small = is_thumb
+                    && cat == Category::Image
+                    && cx.global::<crate::settings::Settings>().small_pictures_actual_size
+                    && (iw.max(ih) as u32) < box_px;
+                let (fw, fh) = if small {
+                    let scale = window.scale_factor().max(0.1);
+                    (px(iw / scale), px(ih / scale))
+                } else {
+                    (fw, fh)
+                };
                 (img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb, |i| i.rounded(px(4.))).into_any_element(), visual_px, (fw, fh))
             }
             None => (
@@ -7490,6 +7609,10 @@ impl FolderView {
                 return Some(renamed);
             }
         }
+        if rf_win::adb::is_adb(dir) {
+            let s = dir.to_string_lossy();
+            return Some(PathBuf::from(if s.ends_with('/') { format!("{s}{name}") } else { format!("{s}/{name}") }));
+        }
         Some(dir.join(name))
     }
 
@@ -8091,6 +8214,7 @@ impl FolderView {
         // somewhere opened as a folder instead)
         let browse = !e.is_dir()
             && !self.picking
+            && !rf_win::ftp::is_remote(&path)
             && cx.global::<crate::settings::Settings>().browse_archives
             && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path))
             && !crate::archive_view::runs_as_program(&path)
@@ -8122,12 +8246,12 @@ impl FolderView {
             } else {
                 self.navigate(Location::Path(path), cx);
             }
-        } else if self.picking && is_lnk(&path) {
+        } else if self.picking && !rf_win::ftp::is_remote(&path) && is_lnk(&path) {
             // a shortcut to a folder opens the folder in the dialog, one to a file is picked as before (issue 1298)
             self.open_shortcut(path, cx);
         } else if self.picking {
             cx.emit(FolderEvent::Picked(vec![path]));
-        } else if is_lnk(&path) {
+        } else if !rf_win::ftp::is_remote(&path) && is_lnk(&path) {
             self.open_shortcut(path, cx);
         } else if crate::workspace::opens_in_look(&path, cx) {
             // Settings → DirectLook → "Open pictures in DirectLook": the picture shows in the preview window instead of going to
@@ -8230,8 +8354,8 @@ impl FolderView {
                             // extracted together, one Status Center entry
                             in_archive.push(p);
                         } else if rf_win::ftp::is_remote(&p) {
-                            // (an SFTP item is refused there with the read-only notice; given to the shell, its address would open
-                            // whatever program claims sftp:// links)
+                            // (an SFTP item is refused there with the read-only notice and ADB downloads through Status Center;
+                            // given to the shell, either address would open whatever program claims its URI scheme)
                             open_in_background(p, cx);
                         } else {
                             plain.push(p);
@@ -8863,8 +8987,8 @@ impl FolderView {
         let single_click = prefs.single_click;
         // (with the style "column" the age has a column of its own and the rows stay plain)
         let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
-        // folders inside an archive have no size of their own to measure
-        let measurable = !self.location().path().is_some_and(crate::archive_view::is_browsable_path);
+        // folders inside an archive or on a remote share/device have no local size to walk (issue 1677)
+        let measurable = !self.location().path().is_some_and(|p| crate::archive_view::is_browsable_path(p) || rf_win::ftp::is_remote(p));
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
         let on_disk = prefs.folder_size_on_disk;
         let vis = self.visible_cols(cx);
@@ -9043,21 +9167,13 @@ impl FolderView {
                     row
                 })
             });
-            // OneDrive & co. (Files' sync status): online-only = cloud, always kept here = check.
-            // A plain local item beside a sync folder has no sync state and the cell stays blank
-            // (issue 2613). Only an item the listing marked with the Cloud Files tag counts as
-            // available here (issue 1719).
+            // The sync engine's transfer status of this item, when it was read (issue 2198), folded with its attributes.
+            let sync_state = e.sync_state(self.sync_status.as_ref().and_then(|m| m.get(&*e.name)).copied().unwrap_or(0));
+            let (sync_icon, sync_color, sync_text) = sync_look(sync_state, &p);
+            // OneDrive & co. (Files' sync status): online-only = cloud, always kept here = check. A plain local item beside a
+            // sync folder has no sync state and the cell stays blank (issue 2613); only an item the listing marked with the
+            // Cloud Files tag counts as available here (issue 1719).
             let sync_cell = col_sync.then(|| {
-                const PINNED: u32 = 0x80000;
-                let state = if e.is_cloud_placeholder() {
-                    Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi")))
-                } else if e.attrs & PINNED != 0 {
-                    Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")))
-                } else if e.cloud {
-                    Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir")))
-                } else {
-                    None
-                };
                 h_flex()
                     .w(px(cw[6]))
                     .flex_shrink_0()
@@ -9066,25 +9182,18 @@ impl FolderView {
                     .items_center()
                     .overflow_hidden()
                     .text_color(p.text_secondary)
-                    .children(state.map(|(ic, color, _)| Icon::new(ic).size(px(14.)).text_color(color)))
-                    .children(state.map(|(_, _, label)| Self::held_text(label, cx)))
+                    .children(sync_icon.map(|ic| Icon::new(ic).size(px(14.)).text_color(sync_color)))
+                    .when(!sync_text.is_empty(), |d| d.child(Self::held_text(sync_text.clone(), cx)))
             });
-            let cloud_badge = if col_sync { None } else {
-                const PINNED: u32 = 0x80000;
-                let (icon, color, tip) = if e.is_cloud_placeholder() {
-                    (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi"))
-                } else if e.attrs & PINNED != 0 {
-                    (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))
-                } else {
-                    (None, p.text, "")
-                };
-                icon.map(|ic| {
+            let cloud_badge = if col_sync || !sync_state.is_compact() { None } else {
+                sync_icon.map(|ic| {
+                    let tip = sync_text.clone();
                     div()
                         .id(("cloud", vi))
                         .flex_shrink_0()
                         .px_1()
-                        .child(Icon::new(ic).size(px(14.)).text_color(color))
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                        .child(Icon::new(ic).size(px(14.)).text_color(sync_color))
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                 })
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
@@ -11620,21 +11729,38 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
         return;
     }
     // (the name test first: it costs nothing, and `exists` on a place that has to wake up holds the UI thread)
-    if !rf_win::ftp::is_ftp(&path) && crate::nav_touch::may_hold_archive(&path) && !path.exists() && crate::archive_view::split(&path).is_some() {
+    if !rf_win::ftp::is_remote(&path) && crate::nav_touch::may_hold_archive(&path) && !path.exists() && crate::archive_view::split(&path).is_some() {
         // an item inside an archive: extract just it (Status Center), open the real file
         crate::archive_view::open_items(cx, vec![path]);
         return;
     }
+    // ADB: download through Status Center so large files show activity and an unplug mid-download surfaces the error (issue 1677).
+    if rf_win::adb::is_adb(&path) {
+        let raw = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let title = format!("{} {raw}", t!("Aç"));
+        crate::status_center::start(cx, title, move |_| {
+            let local = rf_win::adb::temp_open_path(&raw)?;
+            if let Err(e) = rf_win::remote::download(&path.to_string_lossy(), &local) {
+                if let Some(parent) = local.parent() {
+                    let _ = std::fs::remove_dir_all(parent);
+                }
+                return Err(e.into());
+            }
+            rf_win::openrules::open_in_order(&local, key, ascending)?;
+            Ok(true)
+        });
+        return;
+    }
     std::thread::spawn(move || {
-        // FTP: download to a temp copy, then open that
-        let own = !rf_win::ftp::is_ftp(&path);
+        // Remote (FTP): download to a temp copy, then open that
+        let own = !rf_win::ftp::is_remote(&path);
         let path = if !own {
             let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
             let dir = std::env::temp_dir().join("rustyfiles-ftp");
             let _ = std::fs::create_dir_all(&dir);
             let local = dir.join(name);
-            if let Err(e) = rf_win::ftp::download(&path.to_string_lossy(), &local) {
-                log::warn!("ftp download {path:?}: {e}");
+            if let Err(e) = rf_win::remote::download(&path.to_string_lossy(), &local) {
+                log::warn!("remote download {path:?}: {e}");
                 return;
             }
             local

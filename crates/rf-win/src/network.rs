@@ -128,15 +128,22 @@ pub fn network_shortcuts() -> Vec<(String, PathBuf)> {
         .filter_map(|e| {
             let p = e.path();
             let lnk = p.join("target.lnk");
-            let target = crate::shortcut::resolve(&lnk).ok()?.target;
+            let mut target = crate::shortcut::resolve(&lnk).ok()?.target;
             if target.as_os_str().is_empty() {
-                return None;
+                // an FTP site added in Explorer has no file-system path, only an ID list whose parsing name is its address: it was
+                // left out, so Explorer's FTP locations never showed (issue 2520). rustyfiles browses `ftp://` itself.
+                target = crate::shortcut::target_parsing_name(&lnk).filter(|n| ftp_location(n)).map(PathBuf::from)?;
             }
             Some((e.file_name().to_string_lossy().into_owned(), target))
         })
         .collect();
     out.sort_by(|a, b| rf_core::sort::natural_cmp(&a.0, &b.0));
     out
+}
+
+/// An address a network location may point to that rustyfiles opens itself: an FTP site (issue 2520).
+fn ftp_location(name: &str) -> bool {
+    crate::ftp::FtpUrl::parse(name).is_some()
 }
 
 /// The network drives the user mapped to come back at every sign-in (`HKCU\Network\<letter>`) that are not connected now, connected
@@ -264,6 +271,15 @@ pub fn sign_in(place: &SignInPlace) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ftp_network_location_is_kept() {
+        // (issue 2520: Explorer's FTP locations point to an address, not a path)
+        assert!(ftp_location("ftp://192.168.1.10/"));
+        assert!(ftp_location("ftp://user@files.example.com/pub"));
+        assert!(!ftp_location("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
+        assert!(!ftp_location(""));
+    }
 
     #[test]
     fn a_refused_folder_is_signed_in_at_its_share_or_its_drive() {

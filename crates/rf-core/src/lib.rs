@@ -1,6 +1,7 @@
 //! rf-core: platform-independent model for rustyfiles (entries, sorting, filtering, navigation).
 
 pub mod ical;
+pub mod adb;
 pub mod addrcmd;
 pub mod entry;
 pub mod filediff;
@@ -20,8 +21,10 @@ pub mod recycle_bin;
 pub mod propcols;
 pub mod rename;
 pub mod shelf;
+pub mod shield;
 pub mod sort;
 pub mod sortkeys;
+pub mod syncstate;
 pub mod dcjpeg;
 pub mod thumbcache;
 pub mod tags;

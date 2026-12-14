@@ -25,6 +25,12 @@ const WIDTH_STEP: f32 = 128.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
 
+/// The margin around the pages and the gap between them: none and a hairline when Settings › DirectLook asks for pages without the
+/// dark frame (issue 1838: "only PDF has a big black border", every other file fills its window).
+fn margins(cx: &App) -> (f32, f32) {
+    if cx.try_global::<crate::look::config::LookSettings>().is_some_and(|s| s.look_pdf_no_frame) { (0., 2.) } else { (PAD, GAP) }
+}
+
 enum Out {
     Page { page: u32, width: u32, img: Bgra },
     /// The real sizes of pages `from..` (until then they are assumed to be the first page's).
@@ -48,7 +54,7 @@ pub struct PdfViewer {
 }
 
 /// A PDF opened by its worker: the page sizes (or why it can't be shown) and the worker's channels.
-struct Opened {
+pub(crate) struct Opened {
     result: Result<Vec<(f32, f32)>, String>,
     req: mpsc::Sender<(u32, u32)>,
     out: futures::channel::mpsc::UnboundedReceiver<Out>,
@@ -67,6 +73,26 @@ fn open_pdf(path: PathBuf, wait: Duration) -> Opened {
         .ok();
     let result = opened_rx.recv_timeout(wait).unwrap_or_else(|_| Err(t!("PDF açılamadı.").to_string()));
     Opened { result, req, out }
+}
+
+/// Opens `path` for the preview pane (issue 1165): blocking, so from a background task; the pane makes the view with [`pane_view`].
+pub(crate) fn open_for_pane(path: PathBuf) -> Opened {
+    open_pdf(path, Duration::from_secs(120))
+}
+
+/// The pages of a PDF opened by [`open_for_pane`], laid out at the width of the box they are drawn in rather than the window's.
+pub(crate) fn pane_view(opened: Opened, cx: &mut App) -> Entity<PdfView> {
+    let Opened { result, req, out } = opened;
+    let (sizes, error) = match result {
+        Ok(s) if !s.is_empty() => (s, None),
+        Ok(_) => (Vec::new(), Some(t!("Bu PDF'te sayfa yok.").to_string())),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    cx.new(|cx| {
+        let mut v = PdfView::new(sizes, error, req, out, cx);
+        v.own_width = Some(std::rc::Rc::new(std::cell::Cell::new(0.)));
+        v
+    })
 }
 
 impl Viewer for PdfViewer {
@@ -103,7 +129,8 @@ impl Viewer for PdfViewer {
             n => format!("{n} {}: {name}", t!("sayfa")),
         };
         // the window takes the first page's shape, a bit wider for the margins
-        let mut p = Prepared::new((first.0 + 2.0 * PAD, first.1 + 2.0 * PAD), title);
+        let pad = margins(cx).0;
+        let mut p = Prepared::new((first.0 + 2.0 * pad, first.1 + 2.0 * pad), title);
         p.fit_ratio = 0.85;
         p.theme = Some(ThemeChoice::Dark);
         p.drag_by_body = false;
@@ -182,6 +209,9 @@ pub struct PdfView {
     images: HashMap<u32, (u32, Arc<RenderImage>)>,
     pending: HashSet<(u32, u32)>,
     req: mpsc::Sender<(u32, u32)>,
+    /// In the preview pane (issue 1165): the width of the box the pages are drawn in, as measured at the last frame; the pages take
+    /// that width instead of the window's, which is the whole main window there.
+    own_width: Option<std::rc::Rc<std::cell::Cell<f32>>>,
     _task: Task<()>,
 }
 
@@ -220,7 +250,7 @@ impl PdfView {
                 }
             }
         });
-        Self { sizes, error, list, images: HashMap::new(), pending: HashSet::new(), req, _task: task }
+        Self { sizes, error, list, images: HashMap::new(), pending: HashSet::new(), req, own_width: None, _task: task }
     }
 
     /// Real sizes of pages that were assumed to be the first page's size: only pages that differ
@@ -253,9 +283,11 @@ impl PdfView {
         }
     }
 
-    fn render_page(&mut self, ix: usize, window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(&(pw, ph)) = self.sizes.get(ix) else { return div().into_any_element() };
-        let avail = (f32::from(window.bounds().size.width) - 2.0 * PAD).max(100.0);
+        let (pad, gap) = margins(cx);
+        let room = self.own_width.as_ref().map(|w| w.get()).filter(|w| *w > 0.).unwrap_or_else(|| f32::from(window.bounds().size.width));
+        let avail = (room - 2.0 * pad).max(100.0);
         // shown at the window's width, never larger than 2x the page's own size
         let w = avail.min(pw * 2.0);
         let h = w * ph / pw.max(1.0);
@@ -271,8 +303,8 @@ impl PdfView {
             .w_full()
             .flex()
             .justify_center()
-            .pt(px(if ix == 0 { PAD } else { 0. }))
-            .pb(px(if ix + 1 == self.sizes.len() { PAD } else { GAP }))
+            .pt(px(if ix == 0 { pad } else { 0. }))
+            .pb(px(if ix + 1 == self.sizes.len() { pad } else { gap }))
             .child(
                 div()
                     .w(px(w))
@@ -298,9 +330,27 @@ impl Render for PdfView {
                 .child(div().max_w(px(420.)).text_center().child(e.clone()))
                 .into_any_element();
         }
+        // (in the preview pane: the box's own width, measured as it is laid out; a new width draws the pages again)
+        let measure = self.own_width.clone().map(|cell| {
+            let me = cx.entity().downgrade();
+            canvas(
+                move |bounds, _, cx| {
+                    let w = f32::from(bounds.size.width);
+                    if (cell.get() - w).abs() > 0.5 {
+                        cell.set(w);
+                        let _ = me.update(cx, |_, cx| cx.notify());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .size_full()
+            .relative()
             .bg(gpui_kit::rgb(0x2B2B2B))
+            .children(measure)
             .child(list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_page(ix, window, cx))).size_full())
             .into_any_element()
     }

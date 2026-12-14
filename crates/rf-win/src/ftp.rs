@@ -32,9 +32,9 @@ pub fn is_ftp(p: &Path) -> bool {
     p.to_str().is_some_and(|s| s.len() > 6 && s.as_bytes()[..6].eq_ignore_ascii_case(b"ftp://"))
 }
 
-/// An FTP or SFTP server's location: one that is not on this PC's disks, whose items Windows' own file calls cannot reach.
+/// A remote location (`ftp://`, `sftp://`, `adb://`): one that is not on this PC's disks, whose items Windows' own file calls cannot reach.
 pub fn is_remote(p: &Path) -> bool {
-    is_ftp(p) || crate::sftp::is_sftp(p)
+    crate::remote::is_remote(p)
 }
 
 impl FtpUrl {
@@ -111,7 +111,45 @@ fn last_err(what: &str) -> std::io::Error {
     std::io::Error::new(e.kind(), format!("{what}: {}", describe(e)))
 }
 
-/// (session, connection) — the session must outlive the connection; keep both.
+/// The sign-ins typed for an FTP server this session, by host and port (issue 2149: a server that refuses anonymous users showed
+/// only "network error", with no way to sign in short of writing the password into the address). Kept in memory only, never saved,
+/// and never put in the address, so it shows in no address bar, history or log.
+fn logins() -> &'static std::sync::Mutex<std::collections::HashMap<(String, u16), (String, String)>> {
+    static LOGINS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(String, u16), (String, String)>>> = std::sync::OnceLock::new();
+    LOGINS.get_or_init(Default::default)
+}
+
+/// The user name and password the user typed for the server of `url` ([`login_question`]): used by every call to that server from
+/// now on, until rustyfiles ends.
+pub fn set_login(url: &str, user: String, pass: String) {
+    if let Some(u) = FtpUrl::parse(url) {
+        logins().lock().unwrap().insert((u.host.to_ascii_lowercase(), u.port), (user, pass));
+    }
+}
+
+/// What starts an error that is a question for the user: the server wants a sign-in (issue 2149).
+const LOGIN_MARK: &str = "\u{1}ftp-login:";
+
+/// The server of `url` refused the sign-in: an error that [`login_question`] reads back. `wrong`: a user name and password were
+/// given and refused (none given: the anonymous sign-in was).
+fn login_error(url: &str, wrong: bool) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{LOGIN_MARK}{}{url}", if wrong { '1' } else { '0' }))
+}
+
+/// An error of [`list`] that asks for a sign-in: the folder's address and whether a sign-in given was refused.
+pub fn login_question(e: &str) -> Option<(String, bool)> {
+    let rest = e.strip_prefix(LOGIN_MARK)?;
+    let wrong = rest.starts_with('1');
+    Some((rest.get(1..)?.to_string(), wrong))
+}
+
+/// The user name typed into the address (`ftp://name@host/`), to offer in the sign-in question.
+pub fn user_of(url: &str) -> Option<String> {
+    FtpUrl::parse(url)?.user
+}
+
+/// (session, connection) — the session must outlive the connection; keep both. A server that refuses the sign-in answers with an
+/// error of kind `PermissionDenied` (issue 2149).
 fn connect(u: &FtpUrl) -> std::io::Result<(Handle, Handle)> {
     let agent = wide("rustyfiles");
     let session = Handle(unsafe { InternetOpenW(PCWSTR(agent.as_ptr()), INTERNET_OPEN_TYPE_PRECONFIG.0, PCWSTR::null(), PCWSTR::null(), 0) });
@@ -119,14 +157,25 @@ fn connect(u: &FtpUrl) -> std::io::Result<(Handle, Handle)> {
         return Err(last_err("InternetOpen"));
     }
     let host = wide(&u.host);
-    let user = u.user.as_deref().map(wide);
-    let pass = u.pass.as_deref().map(wide);
+    // (a sign-in typed for this server earlier, when the address names none, issue 2149)
+    let stored = if u.pass.is_none() { logins().lock().unwrap().get(&(u.host.to_ascii_lowercase(), u.port)).cloned() } else { None };
+    let (user, pass) = match &stored {
+        Some((name, pw)) if u.user.as_deref().is_none_or(|n| n == name) => (Some(wide(name)), Some(wide(pw))),
+        _ => (u.user.as_deref().map(wide), u.pass.as_deref().map(wide)),
+    };
     let p = |w: &Option<Vec<u16>>| w.as_ref().map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr()));
     let conn = Handle(unsafe {
         InternetConnectW(session.0, PCWSTR(host.as_ptr()), u.port, p(&user), p(&pass), INTERNET_SERVICE_FTP, INTERNET_FLAG_PASSIVE, None)
     });
     if conn.0.is_null() {
-        return Err(last_err(crate::tr::tr("FTP bağlantısı")));
+        // 12013/12014/12015: the user name or the password was refused; 12003: the server's own refusal, which at this step is its
+        // answer to the sign-in (530)
+        let code = std::io::Error::last_os_error().raw_os_error();
+        let e = last_err(crate::tr::tr("FTP bağlantısı"));
+        if matches!(code, Some(12003 | 12013 | 12014 | 12015)) {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, e.to_string()));
+        }
+        return Err(e);
     }
     Ok((session, conn))
 }
@@ -134,7 +183,16 @@ fn connect(u: &FtpUrl) -> std::io::Result<(Handle, Handle)> {
 /// Lists a remote directory.
 pub fn list(url: &str) -> std::io::Result<Vec<Entry>> {
     let u = parsed(url)?;
-    let (_s, conn) = connect(&u)?;
+    let (_s, conn) = match connect(&u) {
+        Ok(c) => c,
+        // a server that wants a sign-in: the folder asks for one and lists again (issue 2149)
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && u.pass.is_none() => {
+            let key = (u.host.to_ascii_lowercase(), u.port);
+            let wrong = logins().lock().unwrap().remove(&key).is_some();
+            return Err(login_error(url, wrong));
+        }
+        Err(e) => return Err(e),
+    };
     list_on(&conn, &u.path)
 }
 
@@ -332,6 +390,18 @@ pub fn upload(local: &Path, dir_url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_sign_in_reads_back_as_a_question() {
+        // (issue 2149: the folder asks for a user name and password instead of showing "network error")
+        let e = login_error("ftp://files.example.edu/pub", false);
+        assert_eq!(login_question(&e.to_string()), Some(("ftp://files.example.edu/pub".to_string(), false)));
+        let e = login_error("ftp://bob@h:2121/", true);
+        assert_eq!(login_question(&e.to_string()), Some(("ftp://bob@h:2121/".to_string(), true)));
+        assert_eq!(login_question("FTP bağlantısı: zaman aşımı"), None);
+        assert_eq!(user_of("ftp://bob@h/x").as_deref(), Some("bob"));
+        assert_eq!(user_of("ftp://h/x"), None);
+    }
 
     #[test]
     fn a_child_address_has_slashes_whatever_the_folder_had() {

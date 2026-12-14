@@ -3478,7 +3478,66 @@ pub const EN: &[(&str, &str)] = &[
     ("Bütün pencere", "Whole window"),
     ("Dosya listesinin sağ alt köşesi", "Bottom right of the file list"),
     ("Dosya listesinin ortası", "Middle of the file list"),
-    ("Son klasörler", "Recent folders"),
     ("Son gidilen klasörler, en yenisi üstte", "The folders you went to last, the latest at the top"),
+    // Sync badge (issue 2198)
+    ("Eşitleme bekliyor", "Sync pending"),
+    ("Eşitleme hatası", "Sync error"),
+    ("Eşitleme dışında", "Excluded from sync"),
+    // The diff of two selected files in the preview pane (issue 1915)
+    ("2 dosya seçili", "2 files selected"),
+    ("Karşılaştır", "Compare"),
+    ("Önizlemeye dön", "Back to the preview"),
+    ("İki dosyanın farkını önizlemede göster", "Show the diff of two selected files in the preview"),
+    ("İki dosya seçiliyken önizleme bölmesi, birinin önizlemesi yerine aralarındaki farkı gösterir", "While two files are selected, the preview pane shows their diff instead of one file's preview"),
+    // ADB (issue 1677): English in both places, the Turkish is for the maintainer
+    ("Browse Android devices over ADB (adb://)", "Browse Android devices over ADB (adb://)"),
+    ("Lists and opens files on Android devices through the local ADB server (127.0.0.1:5037) at adb://. While off, rustyfiles never connects to ADB or starts adb.", "Lists and opens files on Android devices through the local ADB server (127.0.0.1:5037) at adb://. While off, rustyfiles never connects to ADB or starts adb."),
+    ("Automatic: adb on PATH (started only when needed)", "Automatic: adb on PATH (started only when needed)"),
+    ("Select ADB program", "Select ADB program"),
+    ("ADB program", "ADB program"),
+    ("ADB browsing is off. Turn it on in Settings › Advanced › Developer tools.", "ADB browsing is off. Turn it on in Settings › Advanced › Developer tools."),
+    ("Could not connect to the ADB server on 127.0.0.1:5037, and adb was not found. Start adb or choose adb.exe in Settings › Advanced › Developer tools.", "Could not connect to the ADB server on 127.0.0.1:5037, and adb was not found. Start adb or choose adb.exe in Settings › Advanced › Developer tools."),
+    ("Allow USB debugging on the Android device ({serial} is unauthorized)", "Allow USB debugging on the Android device ({serial} is unauthorized)"),
+    ("invalid ADB address", "invalid ADB address"),
+    ("This ADB folder is read-only for now", "This ADB folder is read-only for now"),
+    ("Copying and changing files over ADB come in a later version.", "Copying and changing files over ADB come in a later version."),
+    ("Properties are not shown for items on an ADB device yet.", "Properties are not shown for items on an ADB device yet."),
+    // FTP sign-in (issue 2149): English in both places where no Turkish exists yet
+    ("The FTP server asks for a user name and password", "The FTP server asks for a user name and password"),
+    ("The user name or the password was not accepted. Try again.", "The user name or the password was not accepted. Try again."),
+    ("This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved.", "This FTP server does not let anonymous users in. The user name and password are used until rustyfiles closes and are not saved."),
+    ("Kullanıcı adı", "User name"),
+    ("Kullanıcı adı boş olamaz", "The user name cannot be empty"),
+    // DirectLook: PDF pages without the dark frame (issue 1838)
+    ("PDF sayfalarını çerçevesiz göster", "Show PDF pages without the frame"),
+    ("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz", "The pages fill the window, with no dark margin around them"),
+    // Editing text in the preview pane (issue 2205)
+    ("Önizlemede metni düzenle", "Edit text in the preview"),
+    ("Markdown ve düz metin dosyaları önizleme panelinde düzenlenebilir; varsayılan kapalıdır", "Markdown and plain-text files can be edited in the preview pane"),
+    ("Düzenleniyor", "Editing"),
+    ("Kaydedilmemiş değişiklikler kaybolacak. Yine de çıkılsın mı?", "Unsaved changes will be lost. Leave anyway?"),
+    ("Kaydedilmemiş değişiklikler kaybolacak. Başka dosyaya geçilsin mi?", "Unsaved changes will be lost. Switch to another file?"),
+    ("Dosya değişti", "File changed on disk"),
+    ("Bu dosya siz düzenlerken diskte değişti. Kaydederseniz diskteki hâliyle üzerine yazılmış olur. Yine de kaydedilsin mi?", "This file changed on disk while you were editing. Saving overwrites the version on disk. Save anyway?"),
+    // Small pictures at their own size (issue 2542)
+    ("Küçük resimleri büyütme", "Don't enlarge small pictures"),
+    ("Kutusundan küçük bir resim kendi boyutunda, ortada gösterilir", "A picture smaller than its tile is shown at its own size, centred"),
+    // Hiding the preview pane's hash button (issue 784)
+    ("Önizlemede hash düğmesini gizle", "Hide the hash button in the preview"),
+    ("Karmalar Özellikler'de kalır", "The hashes stay in Properties"),
+    // DirectLook: a folder's items (issue 1812)
+    ("Klasörün içindekileri listele", "List what's inside folders"),
+    ("Bir klasörde Boşluk, kartın altında öğelerini de gösterir", "Space on a folder also lists its items under its card"),
+    ("Klasör boş", "The folder is empty"),
+    ("İlk öğeler gösteriliyor:", "Showing the first items:"),
+    // Windows' thumbnails first (issue 2725)
+    ("Sağlayıcısı olan türlerde Windows'un küçük resimlerini kullan", "Use Windows' thumbnails where a provider is installed"),
+    ("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)", "Every type with a thumbnail provider installed comes from Windows' own cache (PSD and SVG too)"),
+    // Thumbnails of online-only cloud files (issue 1745)
+    ("Yalnızca çevrimiçi dosyalara küçük resim göster", "Show thumbnails of online-only files"),
+    ("OneDrive ve Google Drive dosyalarının küçük resmi Gezgin'deki gibi Windows'tan istenir", "OneDrive and Google Drive files get their thumbnails from Windows, as in File Explorer"),
+    // PDFs in the preview pane with our own viewer (issue 1165)
+    ("PDF'leri önizlemede kendi görüntüleyicimizle göster", "Show PDFs in the preview with rustyfiles' own viewer"),
+    ("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır", "DirectLook's PDF viewer is used instead of Windows' PDF handler (Edge's on most PCs)"),
 ];
 
