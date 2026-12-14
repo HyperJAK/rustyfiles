@@ -73,6 +73,21 @@ fn classic_outcome_opens_rename(outcome: &MenuOutcome) -> bool {
     matches!(outcome, MenuOutcome::Rename | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT))
 }
 
+/// Whether a command of Windows' own, chosen in the classic menu of a folder's background, may be one of its "New" items, whose new
+/// item then gets the rename box as in Explorer (issue 2081: Windows' New > Folder made "New folder" and left it to be found and
+/// renamed by hand). Windows' New items give "NewFolder", a file type (".txt") or no verb at all; a paste or an undo also brings
+/// items in but is not a new item.
+fn verb_may_create_new(verb: &str) -> bool {
+    verb.is_empty() || verb.eq_ignore_ascii_case("newfolder") || verb.starts_with('.')
+}
+
+/// The one name in `after` that is not in `before`, if exactly one is new. Pure.
+fn only_new_name(before: &std::collections::HashSet<String>, after: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut new = after.into_iter().filter(|n| !before.contains(n));
+    let first = new.next()?;
+    new.next().is_none().then_some(first)
+}
+
 /// Our "in use" window, for `path` that another program holds (the shell showed its own "File In Use" / "Folder In Use"): it names
 /// the programs that hold it (`rf_win::lockers`: open files, and programs working in a folder), and offers Retry, Close the programs
 /// (as their own close buttons would: they may ask to save) and Cancel. A program that is still there after that (it has no window of
@@ -1419,7 +1434,9 @@ impl FolderView {
         }
         let tag_items = items.clone();
         let paste_dir_ui = dir.clone();
-        let (tx, rx) = oneshot::channel::<(MenuOutcome, Option<(Vec<PathBuf>, Transfer)>, Option<rf_core::touched::Touched>)>();
+        // (what the folder holds now, to find the item Windows' "New" made, issue 2081)
+        let listed: Option<std::collections::HashSet<String>> = background.then(|| self.entries.iter().map(|e| e.name.to_string()).collect());
+        let (tx, rx) = oneshot::channel::<(MenuOutcome, Option<(Vec<PathBuf>, Transfer)>, Option<rf_core::touched::Touched>, Option<String>)>();
         let shell_dir = dir.clone();
         // (until the menu is answered: see `native_menu`)
         self.native_menu = true;
@@ -1457,12 +1474,19 @@ impl FolderView {
             };
             // A command of Windows' own (a deletion, a new item) changes the folder behind our back: where no change notice comes (a
             // WSL distribution's folder, many network drives) the panes showing it are read again (asked here, off the UI thread).
-            let touched = matches!(r, MenuOutcome::Invoked(_)).then(|| crate::status_center::within(&[shell_dir]));
-            let _ = tx.send((r, clip, touched));
+            let touched = matches!(r, MenuOutcome::Invoked(_)).then(|| crate::status_center::within(&[shell_dir.clone()]));
+            // A "New" item of Windows' own: its one new item, read here off the UI thread (the command has made it by now)
+            let created = match (&r, &listed) {
+                (MenuOutcome::Invoked(verb), Some(before)) if verb_may_create_new(verb) => std::fs::read_dir(&shell_dir)
+                    .ok()
+                    .and_then(|rd| only_new_name(before, rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()))),
+                _ => None,
+            };
+            let _ = tx.send((r, clip, touched, created));
         });
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let (outcome, clip, touched) = rx.await.unwrap_or((MenuOutcome::Dismissed, None, None));
+            let (outcome, clip, touched, created) = rx.await.unwrap_or((MenuOutcome::Dismissed, None, None, None));
             if let Some(t) = &touched {
                 cx.update(|cx| crate::workspace::reread_touched(t, cx));
             }
@@ -1472,12 +1496,15 @@ impl FolderView {
             });
             // The menu is shown for the shell thread's own window, brought to the front for it, and that window stays in front after
             // the menu closes. The rename box would then open in an inactive window, with no selection and no caret.
-            if classic_outcome_opens_rename(&outcome) {
+            if classic_outcome_opens_rename(&outcome) || created.is_some() {
                 let _ = handle.update(cx, |_, window, _| {
                     if !window.is_window_active() {
                         window.activate_window();
                     }
                 });
+            }
+            if let Some(name) = created {
+                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(name), cx));
             }
             let _ = this.update(cx, |v, cx| match outcome {
                 MenuOutcome::Custom(MENU_PASTE) => {
@@ -1970,7 +1997,7 @@ mod tests {
     use super::{
         MENU_7Z, MENU_BULK_RENAME, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
         MENU_NEW_FOLDER, MENU_NEW_TAB, MENU_NEW_TEXT, MENU_OPEN_LOCATION, MENU_OTHER_COPY, MENU_OTHER_MOVE, MENU_OTHER_OPEN, MENU_PASTE,
-        MENU_PIN, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
+        MENU_PIN, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename, only_new_name, verb_may_create_new,
     };
     use crate::settings::MenuPrefs;
     use std::sync::Arc;
@@ -2063,6 +2090,13 @@ mod tests {
         use rf_win::ctxmenu::MenuOutcome;
         assert!(classic_outcome_opens_rename(&MenuOutcome::Rename));
         assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_FOLDER)));
+        // (issue 2081: Windows' own New items)
+        assert!(verb_may_create_new("NewFolder") && verb_may_create_new(".txt") && verb_may_create_new(""));
+        assert!(!verb_may_create_new("paste") && !verb_may_create_new("undo"));
+        let before: std::collections::HashSet<String> = ["a".to_string(), "b".to_string()].into();
+        assert_eq!(only_new_name(&before, ["a", "b", "New folder"].map(String::from)), Some("New folder".to_string()));
+        assert_eq!(only_new_name(&before, ["a", "x", "y"].map(String::from)), None);
+        assert_eq!(only_new_name(&before, ["a", "b"].map(String::from)), None);
         assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_TEXT)));
         assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_PASTE)));
         assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_TERMINAL)));
