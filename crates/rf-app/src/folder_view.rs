@@ -1629,6 +1629,8 @@ pub struct FolderView {
     marquee_scrolling: bool,
     /// Type-to-select buffer and when it was last extended.
     typeahead: (String, Instant),
+    /// When the first `g` of Vim's `gg` was pressed (issue 2334, Settings > Files > "Vim keys").
+    vim_g: Option<Instant>,
     _rename_sub: Option<Subscription>,
     /// Pending WinUI-style content transition armed on navigation and started when content arrives.
     pending_nav_anim: Option<crate::nav_anim::NavTransition>,
@@ -1954,6 +1956,7 @@ impl FolderView {
             marquee_over: 0.,
             marquee_scrolling: false,
             typeahead: (String::new(), Instant::now()),
+            vim_g: None,
             recycle: None,
             _bin_sub: None,
             disk_usage: None,
@@ -7165,6 +7168,29 @@ impl FolderView {
         }
     }
 
+    /// Settings > Files > "Vim keys" (issue 2334): the Normal-mode keys of the file list. Whether the key was one of them. Only
+    /// the list sees them: a text field or the rename box has the keys while it has the focus.
+    fn vim_key(&mut self, ev: &KeyDownEvent, now: Instant, cx: &mut Context<Self>) -> bool {
+        let Some(ch) = ev.keystroke.key_char.as_deref() else { return false };
+        let g_pending = self.vim_g.take().is_some_and(|at| now.duration_since(at) <= std::time::Duration::from_millis(900));
+        match ch {
+            "j" => self.move_cursor(self.row_step(), false, cx),
+            "k" => self.move_cursor(-self.row_step(), false, cx),
+            "h" | "-" => self.up(cx),
+            "l" => {
+                if let Some(ei) = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()) {
+                    self.open_entry(ei, cx);
+                }
+            }
+            "G" => self.move_cursor(isize::MAX / 2, false, cx),
+            "g" if g_pending => self.move_cursor(isize::MIN / 2, false, cx),
+            "g" => self.vim_g = Some(now),
+            "/" => cx.emit(FolderEvent::StartSearch(String::new())),
+            _ => return false,
+        }
+        true
+    }
+
     /// Explorer-style type-ahead: typing selects the next item whose name starts with the typed text.
     fn on_typeahead(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
@@ -7193,6 +7219,10 @@ impl FolderView {
             return;
         }
         let now = Instant::now();
+        if cx.global::<crate::settings::Settings>().vim_keys && !altgr && self.vim_key(ev, now, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Space: Quick Look — unless a type-ahead name is being typed ("my file")
         if ev.keystroke.key == "space" && !m.shift {
             let typing = !self.typeahead.0.is_empty() && now.duration_since(self.typeahead.1) <= std::time::Duration::from_millis(900);

@@ -3579,5 +3579,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yazarken alt klasörlerde de ara", "Search subfolders while typing"),
     ("Arama kutusu, yazmayı bıraktıktan yarım saniye sonra alt klasörleri de arar, Dosya Gezgini'ndeki gibi; kapalıyken yazmak bu klasörü süzer, Enter alt klasörleri arar", "Half a second after you stop typing, the search box searches the subfolders too, as File Explorer does; when off, typing filters this folder and Enter searches the subfolders"),
     ("Yer imleri çubuğuna ekle", "Add to bookmarks bar"),
+    ("Vim tuşları", "Vim keys"),
+    ("Dosya listesinde j ve k aşağı ve yukarı gider, h ve - üst klasöre çıkar, l klasörü açar, gg ve G ilk ve son öğeye gider, / arama kutusunu açar", "In the file list j and k move down and up, h and - go to the parent folder, l opens a folder, gg and G go to the first and last item, / opens the search box"),
 ];
 

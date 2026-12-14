@@ -1672,6 +1672,10 @@ pub struct Settings {
     /// searches"): the folder is filtered live by the letters and Enter searches its subfolders too, as the search box always does.
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
+    /// Vim's keys in the file list (issue 2334): j and k move down and up, h and - go to the parent folder, l opens the folder under
+    /// the cursor, gg and G go to the first and last item, / opens the search box. Wins over the typing modes for those letters only.
+    /// Off: the letters select, filter or search as `type_to_search` / `type_to_filter` say.
+    pub vim_keys: bool,
     pub double_click_up: bool,
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
@@ -2532,6 +2536,7 @@ impl Default for Settings {
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
+            vim_keys: false,
             double_click_up: true,
             row_selection_box: true,
             select_previous_on_up: true,

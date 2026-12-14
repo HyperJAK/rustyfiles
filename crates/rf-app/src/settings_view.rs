@@ -4937,6 +4937,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     ));
+    // (issue 2334: an optional Vim-style navigation of the list)
+    v.push(card(
+        p,
+        L::Keyboard,
+        t!("Vim tuşları"),
+        Some(t!("Dosya listesinde j ve k aşağı ve yukarı gider, h ve - üst klasöre çıkar, l klasörü açar, gg ve G ilk ve son öğeye gider, / arama kutusunu açar")),
+        sw("vim-keys", p, s.vim_keys, |s, v| s.vim_keys = v),
+    ));
     v.push(card(
         p,
         L::Keyboard,
