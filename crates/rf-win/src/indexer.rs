@@ -638,6 +638,7 @@ mod tests {
             cloud: false,
             rescanning: AtomicBool::new(false),
             ignore: dir.to_path_buf(),
+            save_lock: Mutex::new(()),
             hold: Mutex::new(Hold::default()),
         })
     }
