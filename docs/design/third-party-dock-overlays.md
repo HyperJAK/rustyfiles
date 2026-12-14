@@ -16,6 +16,12 @@ Enumerate top-level windows and look for the following window properties:
 | `RustyFiles.Dock.GlassY` | Visible glass top edge, client-relative device pixels. |
 | `RustyFiles.Dock.GlassWidth` | Visible glass width, device pixels. |
 | `RustyFiles.Dock.GlassHeight` | Visible glass height, device pixels. |
+| `RustyFiles.Dock.Primary` | Stored value `2` for the primary dock, `1` for a secondary dock. |
+| `RustyFiles.Dock.SlotX` | Reserved overlay slot left edge, client-relative device pixels. |
+| `RustyFiles.Dock.SlotY` | Reserved overlay slot top edge, client-relative device pixels. |
+| `RustyFiles.Dock.SlotWidth` | Reserved overlay slot width, device pixels. |
+| `RustyFiles.Dock.SlotHeight` | Reserved overlay slot height, device pixels. |
+| `RustyFiles.Dock.OverlayRequestWidth` | Consumer's requested slot width in logical dock pixels, stored as width + 1. |
 
 Each value is stored as a pointer-sized integer in a Win32 window property.
 The stored integer is the represented value plus one, so a real zero is
@@ -23,16 +29,28 @@ distinct from a missing property. Consumers subtract one after reading it.
 The glass rectangle is relative to the island's client area, not the larger
 outer window rectangle.
 
-The primary marker lets a consumer choose the home dock when several displays have RustyFiles islands. The HWND is the visible right island itself. A consumer can create a
-non-activating child overlay and position it within the published glass
-rectangle. The overlay should not take focus, should not intercept pointer
+The primary marker lets a consumer choose the home dock when several displays have RustyFiles islands. The HWND is the visible right island itself.
+
+A consumer requests space by setting `RustyFiles.Dock.OverlayRequestWidth` to
+its requested logical width plus one. Requests are clamped to 512 logical
+pixels. RustyFiles polls the request and reserves a dedicated slot before
+the tray strip, status controls, clock and notification controls. When the
+request is zero or absent, the slot is removed and the dock returns to its
+normal width. The consumer must clear its request when it shuts down.
+
+The slot rectangle is published separately from the whole glass rectangle.
+A consumer must create its non-activating overlay only inside the slot, not
+over the full island glass. The slot is measured in client-relative device
+pixels and is refreshed when the dock layout or the consumer's request changes. The overlay should not take focus, should not intercept pointer
 input, and should not assume the HWND survives a dock restart or display
 change.
 
 ## Lifetime and refresh
 
-Properties are published after the island is created and after layout or
-side-island squeeze changes. They are removed before the island is closed;
+Host properties are published after the island is created and after layout
+or side-island squeeze changes. Slot properties are published when the
+right island renders its reserved slot. All properties are removed before
+the island is closed;
 Windows also removes window properties when the HWND is destroyed.
 
 Consumers should rediscover the host periodically and validate the HWND
