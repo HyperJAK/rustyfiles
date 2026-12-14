@@ -1263,6 +1263,10 @@ pub struct Settings {
     /// a download mark, because that way of opening it ends before the app looks. On: the file goes to the app through the shell,
     /// as "Open with" does, and Windows does not ask; Previous and Next stay inside that one picture.
     pub open_packaged_alone: bool,
+    /// With `open_packaged_alone` off: only a file Windows treats as coming from the Internet (a download mark, a share in the Internet
+    /// zone) goes to the app on its own, so Windows does not ask about it; the others still walk their folder (issue 2128). Off by
+    /// default.
+    pub open_marked_alone: bool,
     /// Closing the last window keeps rustyfiles in the notification area (Files' "leave app
     /// running in the background"): the next window opens instantly. On for a new install since 2026-12-10 (a folder opened from
     /// scratch took several times as long, and the speed tests people ran showed that start); a settings file keeps its own value.
@@ -2315,6 +2319,7 @@ impl Default for Settings {
             accent_commandbar: false,
             open_rules: Vec::new(),
             open_packaged_alone: false,
+            open_marked_alone: false,
             run_in_background: true,
             hide_tray_icon: false,
             show_perf_info: false,
@@ -3275,6 +3280,7 @@ impl Settings {
         crate::quick_search::set_file_search_options(self.show_hidden, self.quick_search_file_limit());
         rf_win::openrules::set(self.open_rules.clone());
         rf_win::openrules::set_open_alone(self.open_packaged_alone);
+        rf_win::openrules::set_open_marked_alone(self.open_marked_alone);
         rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
         rf_win::git_program::set(&self.git_path);
         rf_win::adb::configure(self.adb_enabled, &self.adb_path);

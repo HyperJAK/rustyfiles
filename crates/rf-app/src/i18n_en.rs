@@ -3542,5 +3542,8 @@ pub const EN: &[(&str, &str)] = &[
     // Staying visible to screen capture (issue 2513)
     ("Ekran paylaşımında ve uzak masaüstünde görünür kal", "Stay visible to screen sharing and remote desktop"),
     ("Cam görünümü pencereleri ancak ekran yakalamadan gizleyerek çizebildiğinde cam çizilmez, pencere düz arka planla kalır. Ekran görüntüleri, kayıtlar, ekran paylaşımı ve uzak masaüstü programları rustyfiles'ı görür.", "Where the glass could only be drawn by hiding the windows from screen capture, it is not drawn and the window keeps a plain backdrop. Screenshots, recordings, screen sharing and remote desktop tools see rustyfiles."),
+    // Downloaded files open alone in Windows' apps (issue 2128)
+    ("İndirilmiş dosyalar yalnız açılsın", "Open downloaded files on their own"),
+    ("İnternetten indirilmiş bir dosya ya da Windows'un İnternet bölgesine koyduğu bir paylaşımdaki dosya (IP adresiyle açılan bir NAS gibi) uygulamaya tek başına gider: \"Bu güvenilir bir kaynaktan mı?\" sorusu gelmez, Önceki ve Sonraki o dosyada kalır. Diğer dosyalar klasörde gezinmeye devam eder.", "A file downloaded from the Internet, or one on a share Windows puts in the Internet zone (such as a NAS opened by its IP address), goes to the app on its own: Windows doesn't ask \"Is this from a trusted source?\", and Previous and Next stay on that file. Other files still walk the folder."),
 ];
 
