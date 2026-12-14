@@ -6015,7 +6015,7 @@ impl FolderView {
                         .min_w_0()
                         .gap(px(CARD_LINE_GAP))
                         // (with Explorer's measures the name is in the list's 12 px and not heavier, as Explorer's Content and Tiles views write it)
-                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
                         .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().line_height(px(CARD_FACT_LINE)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                 )
                 .children(mark),
@@ -11270,7 +11270,7 @@ fn static_column(
                             .when(is_dir && single_click != crate::settings::ClickPref::Never, |d| d.cursor_pointer())
                             // (with Explorer's measures the other columns write as the current one does: 12 px, the folder on the path not
                             // heavier)
-                            .map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm() })
+                            .map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm() })
                             .when(on, |d| d.bg(hover))
                             .when(on && !crate::settings::explorer_metrics(), |d| d.font_weight(FontWeight::MEDIUM))
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))

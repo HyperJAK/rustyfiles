@@ -2719,7 +2719,13 @@ pub fn explorer_metrics() -> bool {
 
 /// The size of the list's text: Explorer's 12 px with its measures, else `text_sm`.
 pub fn list_text_px(window: &Window) -> Pixels {
-    if explorer_metrics() { px(12.) } else { px(f32::from(window.rem_size()) * 0.875) }
+    if explorer_metrics() { explorer_text_px() } else { px(f32::from(window.rem_size()) * 0.875) }
+}
+
+/// Explorer's 12 px, grown or shrunk by Settings › Text size (issue 1314: with File Explorer's measures the names stayed 12 px
+/// whatever the text size said, in the grid as in the list; at the usual size it is 12 px as before).
+pub fn explorer_text_px() -> Pixels {
+    px((12. * text_scale()).round())
 }
 
 /// Settings › "Compact menus", with the Windows look on: read by the menus' measures, where there is no `App` at hand.
