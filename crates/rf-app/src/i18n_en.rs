@@ -3430,5 +3430,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Hedefte aynı adlı öğeler olduğunda soru durum çubuğunda ya da kartta değil, kendi penceresinde sorulur.", "When the destination already has items with the same names, the question opens in a window of its own instead of the status bar or the card."),
     ("Geri Dönüşüm Kutusu'nu hızlı boşalt", "Empty the Recycle Bin quickly"),
     ("Boşaltırken kutudaki dosyalar kendi paralel motorumuzla silinir; kalanları Windows boşaltır. Büyük bir kutu dakikalar yerine saniyeler sürer.", "When emptying, the files in the bin are deleted by our own parallel engine and Windows empties what is left. A big bin takes seconds instead of minutes."),
+    ("Sürücüyü iyileştir ve birleştir…", "Optimize and defragment drive…"),
 ];
 

@@ -1446,6 +1446,15 @@ impl PropsView {
                     })
                     .into_any_element(),
             );
+            // (issue 2142: the drive's fragmentation and its optimizing were only in a separate Windows tool, found by hand; Windows'
+            // Optimize Drives shows both for every drive and runs as the user, asking for an administrator only to optimize)
+            out.push(
+                link_button(p, "optimize", L::Gauge, t!("Sürücüyü iyileştir ve birleştir…"))
+                    .on_click(move |_, _, _| {
+                        let _ = std::process::Command::new("dfrgui.exe").spawn();
+                    })
+                    .into_any_element(),
+            );
         }
         out.push(
             link_button(p, "win-props", L::ExternalLink, t!("Windows özellikleri (araçlar, donanım, kota)…"))
