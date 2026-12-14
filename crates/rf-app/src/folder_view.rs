@@ -12898,6 +12898,25 @@ impl FolderView {
         cx.notify();
     }
 
+    /// The shown items whose names start with the same letter as a selected one's (issue 2034, as PeaZip's "starting with the same
+    /// character"); letters in either case are the same.
+    pub(crate) fn select_same_first_letter(&mut self, cx: &mut Context<Self>) {
+        let firsts: HashSet<Option<String>> = self.selected.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| first_letter_key(&e.name)).collect();
+        if firsts.is_empty() {
+            return;
+        }
+        self.selected = self.visible.iter().copied().filter(|&i| self.entries.get(i as usize).is_some_and(|e| firsts.contains(&first_letter_key(&e.name)))).collect();
+        self.focus_walk = false;
+        cx.notify();
+    }
+
+    /// Every shown file (`dirs` false) or every shown folder (`dirs` true), and nothing else (issue 2034).
+    pub(crate) fn select_kind(&mut self, dirs: bool, cx: &mut Context<Self>) {
+        self.selected = self.visible.iter().copied().filter(|&i| self.entries.get(i as usize).is_some_and(|e| e.is_dir() == dirs)).collect();
+        self.focus_walk = false;
+        cx.notify();
+    }
+
     /// The shown items that were not selected become the selection.
     pub(crate) fn invert_selected_items(&mut self, cx: &mut Context<Self>) {
         let next: HashSet<u32> = self.visible.iter().copied().filter(|i| !self.selected.contains(i)).collect();
@@ -12914,6 +12933,23 @@ fn same_type_key(name: &str, is_dir: bool) -> Option<String> {
         return None;
     }
     Some(std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default())
+}
+
+/// What counts as "the same first letter" for [`FolderView::select_same_first_letter`]: the name's first character in lower case.
+fn first_letter_key(name: &str) -> Option<String> {
+    name.chars().next().map(|c| c.to_lowercase().collect())
+}
+
+#[cfg(test)]
+mod first_letter_tests {
+    #[test]
+    fn the_first_letter_in_either_case_is_the_same() {
+        use super::first_letter_key as k;
+        assert_eq!(k("Apple.txt"), k("avocado"));
+        assert_ne!(k("apple"), k("banana"));
+        assert_eq!(k("İstanbul"), k("i̇zmir"), "a letter whose lower case is two characters");
+        assert_eq!(k(""), None);
+    }
 }
 
 #[cfg(test)]

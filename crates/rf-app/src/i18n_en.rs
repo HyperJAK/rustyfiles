@@ -3466,5 +3466,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Liste: simge boyutu", "List: icon size"),
     ("Liste: satır aralığı", "List: row spacing"),
     ("Kenar çubuğunda simge boyutu", "Sidebar icon size"),
+    ("Aynı harfle başlayanları seç", "Select those starting with the same letter"),
+    ("Yalnızca dosyaları seç", "Select files only"),
+    ("Yalnızca klasörleri seç", "Select folders only"),
 ];
 
