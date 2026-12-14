@@ -3418,5 +3418,13 @@ pub const EN: &[(&str, &str)] = &[
     ("Sol adadaki arama kutusunun ya da arama düğmesinin boyutu.", "Size of the search box or search button in the left island."),
     ("Hava durumu boyutu", "Weather size"),
     ("Sol adadaki hava durumu simgesi, sıcaklık ve açıklama yazısının boyutu.", "Size of the weather icon, temperature, and condition text in the left island."),
+    ("Düzenle", "Edit"),
+    ("Üzerine yaz", "Overwrite"),
+    ("Kaydedilmemiş değişiklikler", "Unsaved changes"),
+    ("Dosya diskte değişti: üzerine yazmadan önce onaylayın", "The file changed on disk: confirm before overwriting"),
+    ("Kaydedilmemiş değişiklikler atılsın mı?", "Discard the unsaved changes?"),
+    ("At", "Discard"),
+    ("Önizlemede düzenleme", "Editing in the preview pane"),
+    ("Yalnız Markdown ve düz metin", "Markdown and plain text only"),
 ];
 
