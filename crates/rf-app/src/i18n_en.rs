@@ -3569,6 +3569,9 @@ pub const EN: &[(&str, &str)] = &[
     // The touch keyboard's button in the control centre (issue 2418)
     ("Dokunmatik klavye", "Touch keyboard"),
     ("Simgelerdeki uyarılar büyük olsun", "Large badges on the icons"),
+    ("Diğer ekranlardaki Dock'un boyutu", "Dock size on the other monitors"),
+    ("Ana ekran dışındaki ekranlarda Dock bu boyutta olur. Varsayılan olarak ana ekrandaki Dock'un boyutunu izler.", "The Dock on every monitor but the main one is this size. By default it follows the main Dock's size."),
+    ("Ana Dock ile aynı", "Same as the main Dock"),
     ("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.", "When on, an app that asks for attention shows a large red badge over its icon's corner instead of the small dot, and the badge the app puts on its icon moves to the top-right corner."),
 ];
 
