@@ -228,6 +228,47 @@ pub fn refresh_folder_icons() {
     FOLDER_ICON_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Changes when Windows' file associations change (`follow_file_associations`): a file type's icon is keyed by it, so the type's
+/// picture is asked for again instead of the one made for the old default program.
+static ASSOC_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Asks for every file type's icon again when the default program of a type changes while the app runs.
+///
+/// WHY (issue 1715: icons kept the old program's picture after the default app changed, until the background process was ended).
+/// A file type's icon is made once per extension and kept, and `SHARED_ICONS` hands it to every new window, so even a new window
+/// kept it. Windows writes the user's choice under `Explorer\FileExts\<ext>\UserChoice` and a program's own types under
+/// `Software\Classes`: one registry notification (no polling) on those, a quiet half second, then a new generation for the type
+/// icons. Thumbnails and per-file icons are left alone.
+pub fn follow_file_associations(cx: &mut App) {
+    let (tx, mut rx) = mpsc::unbounded::<()>();
+    let watch = rf_win::desktop::regnotify::watch_keys(
+        &[r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts", r"Software\Classes"],
+        Arc::new(move |_| {
+            let _ = tx.unbounded_send(());
+        }),
+    );
+    cx.spawn(async move |cx| {
+        let _watch = watch;
+        while rx.next().await.is_some() {
+            // (a program writes many values in a row when it takes a type: one new generation after they settle)
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                if rx.try_recv().is_err() {
+                    break;
+                }
+                while rx.try_recv().is_ok() {}
+            }
+            ASSOC_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut g) = SHARED_ICONS.lock() {
+                *g = None;
+            }
+            log::info!("icons: file associations changed, file type icons asked for again");
+            let _ = cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
 /// Folders given an icon in our Properties since the start.
 static ICON_GIVEN: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
@@ -528,7 +569,8 @@ impl ImageCache {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"path", &dir, &&*e.name, &e.modified_ms, &size, &generation])
         } else {
-            key_of(&[&"ext", &ext, &size])
+            // (with the associations' generation, issue 1715)
+            key_of(&[&"ext", &ext, &size, &ASSOC_GEN.load(std::sync::atomic::Ordering::Relaxed)])
         };
         // a split archive's part asks for the archive's icon, through a stand-in file of that type
         let part = crate::icons::part_of_archive(e).is_some();
@@ -962,7 +1004,7 @@ impl ImageCache {
         } else if e.is_dir() {
             key_of(&[&"dirL", &key_size])
         } else {
-            key_of(&[&"extL", &ext, &key_size])
+            key_of(&[&"extL", &ext, &key_size, &ASSOC_GEN.load(std::sync::atomic::Ordering::Relaxed)])
         };
         let part = crate::icons::part_of_archive(e).is_some();
         let path = if stand_in_remote || part { rf_win::thumbs::stand_in(e.is_dir(), ext) } else { dir.join(&*e.name) };

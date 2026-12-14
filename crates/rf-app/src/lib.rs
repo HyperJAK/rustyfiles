@@ -1315,6 +1315,7 @@ pub fn main() {
         cx.on_keyboard_layout_change(actions::rebind).detach();
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        image_cache::follow_file_associations(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_place(settings_nav::place_from_arg(page), cx);
         }
