@@ -1,7 +1,8 @@
 //! Turning a GPUI window into a dock island and placing it. Everything takes the window's `HWND` as an `isize`, like the rest of
 //! rf-win, and none of it needs a message loop of its own: call it from the UI thread after the window exists.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::core::w;
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
@@ -9,7 +10,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GCL_STYLE, GWL_EXSTYLE, GWLP_WNDPROC, GetClassLongPtrW, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, MINMAXINFO, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, SetPropW, RemovePropW, ShowWindow,
     WM_DPICHANGED, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
@@ -265,6 +266,48 @@ pub fn place(hwnd: isize, r: Rect) -> bool {
     remember(hwnd, r);
     let o = super::panel::outer_for_client(r, super::panel::frame_insets(hwnd));
     unsafe { SetWindowPos(hwnd_of(hwnd), Some(HWND_TOPMOST), o.left, o.top, o.width().max(1), o.height().max(1), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING).is_ok() }
+}
+
+/// Publishes the right island as a host for third-party dock overlays.
+///
+/// The properties are deliberately attached to the visible island window, not the
+/// hidden shell tray proxy. Values are pointer-sized integers encoded as HANDLEs;
+/// rectangle values are stored as pixels plus one so that zero remains distinguishable
+/// from a missing property. The rectangle is relative to the island's client area.
+pub fn publish_overlay_host(hwnd: isize, glass: [f32; 4]) -> bool {
+    let h = hwnd_of(hwnd);
+    let values = [
+        (w!("RustyFiles.Dock.RightIsland"), 1isize),
+        (w!("RustyFiles.Dock.GlassX"), glass[0].round() as isize + 1),
+        (w!("RustyFiles.Dock.GlassY"), glass[1].round() as isize + 1),
+        (w!("RustyFiles.Dock.GlassWidth"), glass[2].round() as isize + 1),
+        (w!("RustyFiles.Dock.GlassHeight"), glass[3].round() as isize + 1),
+    ];
+    unsafe {
+        for (name, value) in values {
+            if SetPropW(h, name, HANDLE(value as *mut std::ffi::c_void)).is_err() {
+                clear_overlay_host(hwnd);
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Removes the third-party overlay properties before an island is closed.
+pub fn clear_overlay_host(hwnd: isize) {
+    let h = hwnd_of(hwnd);
+    unsafe {
+        for name in [
+            w!("RustyFiles.Dock.RightIsland"),
+            w!("RustyFiles.Dock.GlassX"),
+            w!("RustyFiles.Dock.GlassY"),
+            w!("RustyFiles.Dock.GlassWidth"),
+            w!("RustyFiles.Dock.GlassHeight"),
+        ] {
+            let _ = RemovePropW(h, name);
+        }
+    }
 }
 
 /// Puts the island back above the other topmost windows (a full-screen application or another always-on-top window may have taken
