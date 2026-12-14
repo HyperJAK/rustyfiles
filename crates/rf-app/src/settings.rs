@@ -1204,6 +1204,9 @@ pub struct Settings {
     /// the Properties can have an option to hide".
     pub preview_details: bool,
     pub preview_autoplay_video: bool,
+    /// Two files selected: the preview pane shows their diff at once, without its Compare button being pressed (issue 1915).
+    /// Off by default: two unrelated files would fill the pane with red and green.
+    pub preview_pair_diff: bool,
     pub preview_narrow_mode: NarrowPreviewMode,
     pub renderer: RendererPref,
     pub restore_session: bool,
@@ -2403,6 +2406,7 @@ impl Default for Settings {
             tab_terminal_button: true,
             preview_details: true,
             preview_autoplay_video: false,
+            preview_pair_diff: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,
             type_to_filter: false,
             filter_arrow_navigation: false,

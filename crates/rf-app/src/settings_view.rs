@@ -3849,6 +3849,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Automatically start playing video files when selected in the preview pane")),
         sw("preview-autoplay-video", p, s.preview_autoplay_video, |s, v| s.preview_autoplay_video = v),
     )));
+    // (issue 1915: the diff of two selected files in the pane, without pressing its Compare button each time)
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::Columns2,
+        t!("İki dosyanın farkını önizlemede göster"),
+        Some(t!("İki dosya seçiliyken önizleme bölmesi, birinin önizlemesi yerine aralarındaki farkı gösterir")),
+        sw("preview-pair-diff", p, s.preview_pair_diff, |s, v| s.preview_pair_diff = v),
+    )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
         L::PanelRight,

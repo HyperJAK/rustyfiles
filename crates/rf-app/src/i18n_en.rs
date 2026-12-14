@@ -3460,5 +3460,11 @@ pub const EN: &[(&str, &str)] = &[
     ("Eşitleme bekliyor", "Sync pending"),
     ("Eşitleme hatası", "Sync error"),
     ("Eşitleme dışında", "Excluded from sync"),
+    // The diff of two selected files in the preview pane (issue 1915)
+    ("2 dosya seçili", "2 files selected"),
+    ("Karşılaştır", "Compare"),
+    ("Önizlemeye dön", "Back to the preview"),
+    ("İki dosyanın farkını önizlemede göster", "Show the diff of two selected files in the preview"),
+    ("İki dosya seçiliyken önizleme bölmesi, birinin önizlemesi yerine aralarındaki farkı gösterir", "While two files are selected, the preview pane shows their diff instead of one file's preview"),
 ];
 
