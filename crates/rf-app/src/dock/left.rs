@@ -414,9 +414,24 @@ fn pointer_probe(me: Entity<LeftIsland>, bounds: Bounds<Pixels>, window: &mut Wi
 pub(super) fn press_start(mon: MonId, cx: &mut App) {
     if own_start(cx) {
         super::panel::toggle_start_on(mon, cx);
+    } else if let Some(line) = start_command(cx) {
+        // (issue 2146: Open-Shell and other Start menus of other makers do not open on the Windows key we send, but they do on
+        // their own command, such as `StartMenu.exe -toggle`)
+        std::thread::spawn(move || {
+            let (program, args) = rf_win::settingscat::split_command(&line);
+            let args = crate::program_launch::split_arguments(&args).unwrap_or_default();
+            if let Err(e) = std::process::Command::new(&program).args(args).spawn() {
+                log::warn!("dock: Start command {program:?} failed: {e}");
+            }
+        });
     } else {
         rf_win::dock::triggers::start_menu();
     }
+}
+
+/// The program the Start button runs in place of the Windows key (the setting "Başlat düğmesinin çalıştıracağı program"; empty: none).
+fn start_command(cx: &App) -> Option<String> {
+    cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_command.trim().to_string()).filter(|c| !c.is_empty())
 }
 
 /// Whether the logo and the search field open our own Start panel (the setting "rustyfiles Başlat menüsünü kullan"; on by default).
