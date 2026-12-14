@@ -1705,6 +1705,9 @@ pub struct Settings {
     /// Videos apart from the pins, as Explorer listed them under "This PC" before Windows 11 put them with the pins. Each is where
     /// Windows has it now (a folder moved to another drive or into a sync folder too). Off by default; the pins stay as they are.
     pub sidebar_user_folders: bool,
+    /// A "Son klasörler" section in the sidebar with this many of the folders gone to last (issue 1902: "recently opened folders in
+    /// the sidebar like Windows File Explorer"), from the folder history; 0, the default, shows none.
+    pub sidebar_recent_folders: u8,
     /// HyperDownload's row stands with the pinned folders, at the top of the sidebar, instead of above the Recycle Bin.
     pub hd_pinned_top: bool,
     /// HyperDownload's page opens in its own window, not in a tab (off; Discord, 2026-12-09: "opens hyperdownload in a separate window,
@@ -2465,6 +2468,7 @@ impl Default for Settings {
             thumb_disk_mb: None,
             show_libraries: false,
             sidebar_user_folders: false,
+            sidebar_recent_folders: 0,
             hd_pinned_top: false,
             hd_own_window: false,
             sidebar_bin_in_list: false,

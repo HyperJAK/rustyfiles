@@ -7899,6 +7899,25 @@ impl Workspace {
                 col = col.child(row);
             }
         }
+        // The folders gone to last, as Explorer's Quick access lists them (issue 1902; Settings > Sidebar sections, off by default),
+        // under the user's folders. The open folder is among them, so it is not counted as shown elsewhere: the tree still finds it.
+        let recent_n = cx.global::<crate::settings::Settings>().sidebar_recent_folders as usize;
+        if recent_n > 0 {
+            let recent = crate::folder_history::latest(recent_n);
+            if !recent.is_empty() {
+                let recent_folded = folded("recent");
+                col = col.child(self.sidebar_fold(header(t!("Son klasörler")), t!("Son klasörler"), "recent", recent_folded, rail, p, cx));
+                if !recent_folded {
+                    for (i, path) in recent.into_iter().enumerate() {
+                        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        let loc = Location::Path(path);
+                        let active = cur == loc;
+                        let row = self.sidebar_item(("sb-recent", i).into(), L::FolderClock, p.text_secondary, name, loc, active, false, None, p, cx, crate::icon_theme::FOLDER_NAMES);
+                        col = col.child(row);
+                    }
+                }
+            }
+        }
         col = self.append_tree(col, &cur, shown_elsewhere, rail, p, cx);
         // the user's own places of the Drives section, after the drives (issue 408)
         let drive_places: Vec<PathBuf> = if shown("drives") { cx.global::<crate::settings::Settings>().drive_places.clone() } else { Vec::new() };

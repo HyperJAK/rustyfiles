@@ -3934,6 +3934,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
+    let recent_n = s.sidebar_recent_folders;
     let groups_on = s.sidebar_groups_on;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
@@ -3955,6 +3956,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
                 })),
+                // (issue 1902)
+                sub(&pp, t!("Son klasörler"), Some(t!("Son gidilen klasörler, en yenisi üstte")), dropdown(
+                    "sb-recent",
+                    &pp,
+                    recent_n,
+                    vec![(0, t!("Kapalı").into()), (5, "5".into()), (10, "10".into())],
+                    |s, v| s.sidebar_recent_folders = v,
+                )),
                 sub(&pp, t!("Klasör grupları"), Some(t!("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi")), switch("sb-groups", &pp, groups_on, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_groups_on = !groups_on)
                 })),

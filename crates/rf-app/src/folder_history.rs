@@ -150,6 +150,11 @@ fn save() {
 }
 
 /// The remembered folders, most recently visited first.
+/// The `n` folders gone to last, the latest first (the sidebar's recent folders, issue 1902).
+pub fn latest(n: usize) -> Vec<PathBuf> {
+    loaded(&mut STORE.lock()).iter().take(n).map(|v| v.path.clone()).collect()
+}
+
 pub fn snapshot() -> Vec<Visit> {
     loaded(&mut STORE.lock()).clone()
 }

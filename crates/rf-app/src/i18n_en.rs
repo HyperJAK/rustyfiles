@@ -3473,5 +3473,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bütün pencere", "Whole window"),
     ("Dosya listesinin sağ alt köşesi", "Bottom right of the file list"),
     ("Dosya listesinin ortası", "Middle of the file list"),
+    ("Son klasörler", "Recent folders"),
+    ("Son gidilen klasörler, en yenisi üstte", "The folders you went to last, the latest at the top"),
 ];
 
