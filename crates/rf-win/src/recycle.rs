@@ -440,6 +440,10 @@ pub fn empty(confirm: bool) -> anyhow::Result<()> {
         }
     }
     ensure_com();
+    if confirm {
+        // (issue 1414: Windows' "empty the bin?" question was drawn light with Windows in dark mode)
+        crate::menu_theme::apply();
+    }
     let flags = if confirm { 0 } else { SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND };
     unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags)? };
     Ok(())

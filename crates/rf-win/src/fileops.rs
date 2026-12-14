@@ -38,6 +38,9 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
 
 pub(crate) fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
     ensure_com();
+    // (issue 1414: the engine's own questions, "delete for good?", "file in use", were drawn light with Windows in dark mode; they
+    // take the process's preferred theme, as Windows' menus do.)
+    crate::menu_theme::apply();
     let op: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL)? };
     unsafe { op.SetOperationFlags(FILEOPERATION_FLAGS(flags))? };
     let owner = DIALOG_OWNER.load(std::sync::atomic::Ordering::Relaxed);
