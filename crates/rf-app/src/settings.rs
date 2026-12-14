@@ -1631,6 +1631,10 @@ pub struct Settings {
     /// To the Recycle Bin by renaming each item into it on NTFS drives (`rf_win::fastrecycle`), instead of Windows' engine, which
     /// takes ~47 s for 20,000 files. Its own switch, so it can be turned off by itself if it ever misbehaves on a PC.
     pub fast_recycle: bool,
+    /// Emptying the Recycle Bin deletes its own files with our parallel delete before Windows sees the rest (issue 952: Windows'
+    /// engine empties a big bin item by item, for minutes). Off by default: it deletes inside the bin's system folders directly.
+    #[serde(default)]
+    pub fast_empty_bin: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
@@ -2388,6 +2392,7 @@ impl Default for Settings {
             fast_file_ops: true,
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
+            fast_empty_bin: false,
             copy_verify: CopyVerify::Off,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
@@ -3101,6 +3106,7 @@ impl Settings {
     }
 
     pub(crate) fn apply_side_effects(&self) {
+        rf_win::recycle::set_fast_empty(self.fast_empty_bin);
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
         rf_win::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);

@@ -432,10 +432,61 @@ impl rf_core::recycle_bin::BinBackend for ShellBin {
 /// Empties the bin on all drives. With `confirm == false` no confirmation dialog, progress UI or
 /// sound is shown (the caller is expected to have asked already).
 pub fn empty(confirm: bool) -> anyhow::Result<()> {
+    if !confirm && FAST_EMPTY.load(std::sync::atomic::Ordering::Relaxed) {
+        // (issue 952: emptying a big bin through the shell took minutes, item by item; deleting its own files in parallel is far quicker.)
+        // What is left after it (another user's items, a drive whose folder could not be read) still goes through the shell below.
+        if let Err(e) = empty_own_files() {
+            log::warn!("recycle: fast empty: {e:#}");
+        }
+    }
     ensure_com();
     let flags = if confirm { 0 } else { SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND };
     unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags)? };
     Ok(())
+}
+
+/// Empty the bin by deleting its own files ([`empty_own_files`]) before the shell sees what is left (`Settings::fast_empty_bin`).
+static FAST_EMPTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fast_empty(on: bool) {
+    FAST_EMPTY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The record (`$I...`) that goes with the bin item named `name` (`$R...`); `None` for anything else in a bin folder.
+fn record_of_item(name: &str) -> Option<String> {
+    name.strip_prefix("$R").map(|rest| format!("$I{rest}"))
+}
+
+/// Deletes this user's bin items on the local drives with our parallel delete: every item (`$R...`) first, then each record
+/// (`$I...`) whose item is gone, so an item that could not be deleted keeps its record and still shows in the bin. Anything else
+/// in the folder (`desktop.ini`) stays.
+fn empty_own_files() -> anyhow::Result<()> {
+    let (dirs, _) = user_dirs()?;
+    let mut items = Vec::new();
+    let mut records = Vec::new();
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Some(record) = record_of_item(&name) {
+                items.push(e.path());
+                records.push((e.path(), dir.join(record)));
+            }
+        }
+    }
+    if items.is_empty() {
+        return Ok(());
+    }
+    let tracker = std::sync::Arc::new(crate::fileops::Tracker::new(Box::new(|_, _, _| {}), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))));
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16);
+    let done = crate::fastdelete::delete_without_shell(&items, tracker, threads);
+    for (item, record) in &records {
+        if !item.exists() {
+            let _ = std::fs::remove_file(record);
+        }
+    }
+    crate::fastrecycle::notify_bin();
+    done.map(|_| ())
 }
 
 /// `(item_count, total_bytes)` across all drives.
@@ -721,6 +772,15 @@ fn keys_of_dirs(dirs: &[PathBuf]) -> anyhow::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 952: only an item's own data and its record are deleted when the bin is emptied fast.
+    #[test]
+    fn an_item_of_the_bin_has_its_record_beside_it() {
+        assert_eq!(record_of_item("$RAB12CD.txt").as_deref(), Some("$IAB12CD.txt"));
+        assert_eq!(record_of_item("$RAB12CD").as_deref(), Some("$IAB12CD"));
+        assert_eq!(record_of_item("$IAB12CD.txt"), None);
+        assert_eq!(record_of_item("desktop.ini"), None);
+    }
 
     /// Items of the bin dropped on a folder (issue 1817), as a drop on one of our windows hands them over (their `$R` paths): they
     /// arrive there under their own names and leave the bin. Changes the user's bin (one file of this test goes in and out), so it

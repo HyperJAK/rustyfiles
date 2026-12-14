@@ -6054,6 +6054,13 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("NTFS sürücülerde silinen öğeler Geri Dönüşüm Kutusu'na tek adımda taşınır (20.000 dosya bir saniyeden kısa). Kapalıyken Windows'un motoru kullanılır.")),
             sw("fast-recycle", p, s.fast_recycle, |s, v| s.fast_recycle = v),
         ),
+        card(
+            p,
+            L::TrashOff,
+            t!("Geri Dönüşüm Kutusu'nu hızlı boşalt"),
+            Some(t!("Boşaltırken kutudaki dosyalar kendi paralel motorumuzla silinir; kalanları Windows boşaltır. Büyük bir kutu dakikalar yerine saniyeler sürer.")),
+            sw("fast-empty-bin", p, s.fast_empty_bin, |s, v| s.fast_empty_bin = v),
+        ),
     ]);
     part_at(out.len(), Sub::FilesCopy);
     out.extend(vec![
