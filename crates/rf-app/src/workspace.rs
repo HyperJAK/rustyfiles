@@ -6499,6 +6499,10 @@ impl Workspace {
                 // (off unless asked for: discussion 677) the archive submenus of the right-click menu, for the selection
                 "compress" => extra("compress").then(|| drop("cb-compress", L::Archive, None, "Sıkıştır", has_sel && in_folder, look("compress"), cx, |_, _| crate::ctx_menu::BarMenu::Compress).into_any_element()),
                 "extract" => extra("extract").then(|| drop("cb-extract", L::FolderOutput, None, "Çıkar", archives_sel, look("extract"), cx, |_, _| crate::ctx_menu::BarMenu::Extract).into_any_element()),
+                // (off unless asked for; issue 1887: the File Organizer's rules applied to the open folder from the bar)
+                "organize" => extra("organize").then(|| {
+                    cmd("cb-organize", L::WandSparkles, "Klasörü düzenle", in_folder, look("organize"), cx, |_, w, cx| w.dispatch_action(Box::new(OrganizeFolder), cx)).into_any_element()
+                }),
                 "more" => (on("more") && {
                     let (undo, redo) = crate::undo::next_labels();
                     !crate::ctx_menu::more_all_disabled(cx.global::<crate::settings::Settings>(), undo.is_some(), redo.is_some(), has_sel)
