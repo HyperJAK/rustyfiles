@@ -3513,5 +3513,8 @@ pub const EN: &[(&str, &str)] = &[
     // Thumbnails of online-only cloud files (issue 1745)
     ("Yalnızca çevrimiçi dosyalara küçük resim göster", "Show thumbnails of online-only files"),
     ("OneDrive ve Google Drive dosyalarının küçük resmi Gezgin'deki gibi Windows'tan istenir", "OneDrive and Google Drive files get their thumbnails from Windows, as in File Explorer"),
+    // PDFs in the preview pane with our own viewer (issue 1165)
+    ("PDF'leri önizlemede kendi görüntüleyicimizle göster", "Show PDFs in the preview with rustyfiles' own viewer"),
+    ("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır", "DirectLook's PDF viewer is used instead of Windows' PDF handler (Edge's on most PCs)"),
 ];
 

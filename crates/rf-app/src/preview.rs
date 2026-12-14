@@ -111,6 +111,9 @@ pub struct Preview {
     /// Their diff, shown in place of one file's preview once "Karşılaştır" is pressed. It is never made unasked: two files that
     /// have nothing to do with each other would fill the pane with red and green. It goes when the selection changes.
     diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
+    /// A PDF shown by our own viewer instead of the PDF handler Windows has registered (issue 1165), when Settings asks for it: the
+    /// file, and its pages once the worker has opened it.
+    own_pdf: Option<(PathBuf, Option<Entity<crate::look::viewers::pdf::PdfView>>)>,
     /// Editing the shown text in place (issue 2205): raw Markdown/text in a multi-line box instead of
     /// the rendered preview, until Done or a save brings the rendering back.
     editing: Option<EditSession>,
@@ -335,6 +338,7 @@ impl Preview {
             ts_video: None,
             pair: None,
             diff: None,
+            own_pdf: None,
             editing: None,
         }
     }
@@ -404,7 +408,11 @@ impl Preview {
         let video = matches!(cat, Category::Video);
         self.maybe_autoplay(&path, cat, playable, real.as_ref(), window, cx);
         let video_on = playable && video && !self.occluded && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
-        let visual: AnyElement = if video_on {
+        let own_pdf = self.own_pdf_view(&path, &e, cx);
+        let visual: AnyElement = if let Some(pages) = own_pdf {
+            self.hide_host();
+            div().size_full().rounded(theme::RADIUS_SM).overflow_hidden().child(pages).into_any_element()
+        } else if video_on {
             let me = cx.entity().downgrade();
             let hp = path.clone();
             div()
@@ -897,10 +905,59 @@ impl Preview {
             .into_any_element()
     }
 
+    /// Whether `path` is a PDF that Settings sends to our own viewer instead of Windows' PDF handler (issue 1165).
+    fn wants_own_pdf(&self, path: &Path, e: &Entry, cx: &App) -> bool {
+        cx.global::<crate::settings::Settings>().preview_own_pdf
+            && !e.is_dir()
+            && !e.is_cloud_placeholder()
+            && e.ext.eq_ignore_ascii_case("pdf")
+            && self.real_of(path).is_some()
+    }
+
+    /// The pages of `path` drawn by our own viewer (issue 1165), or a blank box while its worker opens the file. None when the setting
+    /// is off or the file is no PDF: the view of another file is let go then.
+    ///
+    /// WHY: a signed PDF in Edge's handler (Windows' usual PDF handler) has a bar of Edge's own over the page that wraps one word a
+    /// line at the pane's width and covers the page; it is Edge's layout and cannot be styled or hidden from outside the handler.
+    /// DirectLook's PDF viewer (Windows' own PDF engine) has no such bar.
+    fn own_pdf_view(&mut self, path: &Path, e: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.wants_own_pdf(path, e, cx) {
+            self.own_pdf = None;
+            return None;
+        }
+        let real = self.real_of(path)?;
+        match &self.own_pdf {
+            Some((p, Some(v))) if p == path => return Some(v.clone().into_any_element()),
+            Some((p, None)) if p == path => {}
+            _ => {
+                self.own_pdf = Some((path.to_path_buf(), None));
+                let shown = path.to_path_buf();
+                let task = cx.background_spawn(async move { crate::look::viewers::pdf::open_for_pane(real) });
+                cx.spawn(async move |this, cx| {
+                    let opened = task.await;
+                    let _ = this.update(cx, |pv, cx| {
+                        // (only if the pane still shows that file)
+                        if pv.own_pdf.as_ref().is_some_and(|(p, v)| *p == shown && v.is_none()) {
+                            let view = crate::look::viewers::pdf::pane_view(opened, cx);
+                            pv.own_pdf = Some((shown, Some(view)));
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        Some(div().size_full().bg(gpui_kit::rgb(0x2B2B2B)).into_any_element())
+    }
+
     /// Whether `path` should go to a Windows preview handler (Office, PDF, video, fonts…):
     /// everything we don't preview ourselves, when a handler is registered.
     fn wants_handler(&mut self, path: &Path, e: &Entry, cx: &mut Context<Self>) -> bool {
         if e.is_dir() || e.is_cloud_placeholder() || matches!(icons::category(e), Category::Image) || is_text_like(e) {
+            return false;
+        }
+        // (a PDF that our own viewer shows, issue 1165)
+        if self.wants_own_pdf(path, e, cx) {
             return false;
         }
         let ext = e.ext.to_string();
@@ -1063,6 +1120,11 @@ impl Preview {
     }
 
     fn apply_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
+        // (our own PDF view of another file lets its file go now, not at the next PDF: issue 1165; the same file changed on disk is
+        // opened again)
+        if self.own_pdf.is_some() {
+            self.own_pdf = None;
+        }
         self.target = target;
         self.changed_at = std::time::Instant::now();
         if let Some((_, e)) = &self.target {
@@ -1499,7 +1561,18 @@ impl Preview {
         let fill = !cx.global::<crate::settings::Settings>().preview_details
             && !self.text.as_ref().is_some_and(|(tp, _)| *tp == path)
             && !self.extra.as_ref().is_some_and(|(xp, _)| *xp == path);
-        let visual_box: AnyElement = if video_on {
+        let own_pdf = self.own_pdf_view(&path, &e, cx);
+        let visual_box: AnyElement = if let Some(pages) = own_pdf {
+            // our own PDF viewer's pages (issue 1165), in the box a handler would have
+            self.hide_host();
+            div()
+                .w_full()
+                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(420.)) })
+                .rounded(theme::RADIUS)
+                .overflow_hidden()
+                .child(pages)
+                .into_any_element()
+        } else if video_on {
             // our player draws the video here (its own window, kept over this box)
             let me = cx.entity().downgrade();
             let hp = path.clone();

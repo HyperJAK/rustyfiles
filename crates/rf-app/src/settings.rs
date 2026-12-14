@@ -1210,6 +1210,10 @@ pub struct Settings {
     /// The details in the preview pane end without the "Calculate hash" button (issue 784: "hash calculation cannot be disabled in
     /// the preview panel"). Off by default: the button stays, and the hashes stay in Properties either way.
     pub preview_hide_hash: bool,
+    /// PDFs in the preview pane are drawn by DirectLook's own viewer (Windows' PDF engine) instead of the PDF handler Windows has
+    /// registered, Edge's on most PCs (issue 1165: Edge's bar for a signed PDF covers the page in a narrow pane). Off by default:
+    /// Edge's handler has text selection, links and zoom.
+    pub preview_own_pdf: bool,
     pub preview_autoplay_video: bool,
     /// Two files selected: the preview pane shows their diff at once, without its Compare button being pressed (issue 1915).
     /// Off by default: two unrelated files would fill the pane with red and green.
@@ -2432,6 +2436,7 @@ impl Default for Settings {
             tab_terminal_button: true,
             preview_details: true,
             preview_hide_hash: false,
+            preview_own_pdf: false,
             preview_autoplay_video: false,
             preview_pair_diff: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,

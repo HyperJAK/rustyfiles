@@ -3842,6 +3842,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Önizlemenin altında türü, boyutu, tarihleri ve konumu gösterir")),
         sw("preview-details", p, s.preview_details, |s, v| s.preview_details = v),
     )));
+    // (issue 1165)
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::FileText,
+        t!("PDF'leri önizlemede kendi görüntüleyicimizle göster"),
+        Some(t!("Windows'un PDF işleyicisi (çoğunlukla Edge) yerine DirectLook'un PDF görüntüleyicisi kullanılır")),
+        sw("preview-own-pdf", p, s.preview_own_pdf, |s, v| s.preview_own_pdf = v),
+    )));
     // (issue 784)
     if s.preview_details {
         v.push((ag(AppearanceGroup::Preview), card(

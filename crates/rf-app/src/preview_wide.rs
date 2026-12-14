@@ -264,9 +264,10 @@ impl Preview {
         let text = self.text.as_ref().filter(|(tp, _)| *tp == path).map(|(_, t)| t.clone());
         let has_extra = self.extra.as_ref().is_some_and(|(xp, _)| *xp == path);
         let has_block = text.is_some() || has_extra;
+        let own_pdf = self.own_pdf_view(&path, &e, cx);
         let kind = if has_block {
             VisualKind::Compact
-        } else if handler || (playable && video) {
+        } else if handler || own_pdf.is_some() || (playable && video) {
             VisualKind::Wide
         } else if playable {
             // audio: the player bar stands under the picture and needs a box wide enough for it
@@ -308,6 +309,10 @@ impl Preview {
                     .size_full(),
                 )
                 .into_any_element()
+        } else if let Some(pages) = own_pdf {
+            // our own PDF viewer's pages (issue 1165)
+            self.hide_host();
+            div().w(px(vw)).h(px(vh)).flex_shrink_0().rounded(theme::RADIUS).overflow_hidden().child(pages).into_any_element()
         } else if handler {
             let me = cx.entity().downgrade();
             let hp = real.unwrap_or_else(|| path.clone());
