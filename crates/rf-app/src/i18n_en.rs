@@ -3469,5 +3469,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Aynı harfle başlayanları seç", "Select those starting with the same letter"),
     ("Yalnızca dosyaları seç", "Select files only"),
     ("Yalnızca klasörleri seç", "Select folders only"),
+    ("Yeri", "Place"),
+    ("Bütün pencere", "Whole window"),
+    ("Dosya listesinin sağ alt köşesi", "Bottom right of the file list"),
+    ("Dosya listesinin ortası", "Middle of the file list"),
 ];
 

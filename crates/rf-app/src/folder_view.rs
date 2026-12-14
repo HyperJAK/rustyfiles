@@ -11728,7 +11728,10 @@ impl Render for FolderView {
                 let rv = self.bin_view(cx);
                 self.wrap_nav_anim(div().size_full().child(rv).into_any_element(), true)
             }
-            _ => self.render_details(&p, window, cx),
+            _ => {
+                let list = self.render_details(&p, window, cx);
+                list_picture(list, cx)
+            }
         };
         div()
             .id("folder-view")
@@ -12933,6 +12936,23 @@ fn same_type_key(name: &str, is_dir: bool) -> Option<String> {
         return None;
     }
     Some(std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default())
+}
+
+/// The file list with the background picture under it, when Settings puts the picture there (issue 1307: "an optional static image
+/// behind the file list, rather than behind the entire window"); kept to its proportions in a box smaller than the list, at the
+/// bottom right or in the middle. Otherwise the list as it is.
+fn list_picture(list: AnyElement, cx: &App) -> AnyElement {
+    let s = cx.global::<crate::settings::Settings>();
+    let (Some(path), place) = (s.background_image.clone(), s.background_place) else {
+        return list;
+    };
+    let picture = img(path).absolute().object_fit(ObjectFit::Contain).opacity(s.background_opacity.clamp(0.05, 0.6));
+    let picture = match place {
+        1 => picture.right(px(16.)).bottom(px(16.)).w(relative(0.4)).h(relative(0.45)),
+        2 => picture.left(relative(0.25)).top(relative(0.25)).w(relative(0.5)).h(relative(0.5)),
+        _ => return list,
+    };
+    div().relative().size_full().child(picture).child(div().absolute().inset_0().child(list)).into_any_element()
 }
 
 /// What counts as "the same first letter" for [`FolderView::select_same_first_letter`]: the name's first character in lower case.

@@ -3749,6 +3749,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // background image
     let img = s.background_image.clone();
     let opacity = s.background_opacity;
+    let place = s.background_place;
     let pp = *p;
     let img_desc = img.as_ref().map(|i| i.display().to_string());
     v.push((ag(AppearanceGroup::Theme), expander(
@@ -3770,6 +3771,19 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         (opacity * 100.).round() as u32,
                         vec![(10, "%10".into()), (20, "%20".into()), (35, "%35".into()), (50, "%50".into())],
                         |s, v| s.background_opacity = v as f32 / 100.,
+                    ),
+                ),
+                // (issue 1307: a picture in a corner of the file list instead of behind the whole window)
+                sub(
+                    &pp,
+                    t!("Yeri"),
+                    None,
+                    dropdown(
+                        "bg-place",
+                        &pp,
+                        place,
+                        vec![(0, t!("Bütün pencere").into()), (1, t!("Dosya listesinin sağ alt köşesi").into()), (2, t!("Dosya listesinin ortası").into())],
+                        |s, v| s.background_place = v,
                     ),
                 ),
                 sub(&pp, t!("Resmi kaldır"), None, button("bg-clear", &pp, t!("Kaldır"), |_, cx| settings::update(cx, |s| s.background_image = None))),

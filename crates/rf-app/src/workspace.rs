@@ -9890,7 +9890,8 @@ impl Render for Workspace {
             h.a = if p.dark { 0.22 } else { 0.16 };
             backdrop_layers.push(div().absolute().inset_0().bg(h).into_any_element());
         }
-        if let Some(path) = bg_image {
+        // (issue 1307: a picture placed in the file list is drawn there, FolderView::list_picture)
+        if let Some(path) = bg_image.filter(|_| cx.global::<crate::settings::Settings>().background_place == 0) {
             backdrop_layers.push(
                 img(path)
                     .absolute()

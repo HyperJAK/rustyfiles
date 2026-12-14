@@ -1481,6 +1481,10 @@ pub struct Settings {
     pub background_image: Option<PathBuf>,
     /// 0.05 … 0.6
     pub background_opacity: f32,
+    /// Where the background picture goes (issue 1307): 0 behind the whole window (as always), 1 behind the file list in its bottom right
+    /// corner, 2 behind the file list in its middle; in the list it keeps its proportions and stays smaller than the list, so a
+    /// transparent picture can sit in a corner while the sidebar and toolbar keep their look.
+    pub background_place: u8,
     /// HyperGlass look (Settings > Appearance, shown while the backdrop is Glass), each 0..=100; a value outside is cut to that when it is
     /// used. See `rf_win::glass::LookParams` for what the first four do; the surface value is the app's own two washes over the glass.
     pub hg_frost: u8,
@@ -2364,6 +2368,7 @@ impl Default for Settings {
             tint: None,
             background_image: None,
             background_opacity: 0.2,
+            background_place: 0,
             hg_frost: HG_DEFAULT[0],
             hg_tint: HG_DEFAULT[1],
             hg_refraction: HG_DEFAULT[2],
