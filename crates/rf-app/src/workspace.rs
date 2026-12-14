@@ -5497,6 +5497,39 @@ impl Workspace {
     }
 
     /// Right-click on HyperDownload's sidebar row (it is a page of the add-on, not a folder): pin it to the top, or put it back.
+    /// The right-click menu of a tag's row in the sidebar (issue 2549): open it here or in a new tab, or put it on the bookmarks bar
+    /// (which is shown then, if it was hidden).
+    fn tag_row_menu(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let Some(name) = cx.global::<crate::tags::Tags>().0.defs.iter().find(|d| d.id == id).map(|d| d.name.clone()) else { return };
+        let me = cx.entity().downgrade();
+        let on_bar = crate::bookmarks::items(cx).iter().any(|b| matches!(b, crate::bookmarks::Bookmark::Link { target, .. } if crate::bookmarks::tag_id(target) == Some(id)));
+        let items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), {
+                let me = me.clone();
+                move |w: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |ws, cx| ws.navigate(Location::Tag(id), w, cx));
+                }
+            }),
+            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), {
+                let me = me.clone();
+                move |w: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |ws, cx| ws.open_tab_as_set(Location::Tag(id), false, w, cx));
+                }
+            }),
+            Item::Separator,
+            Item::action(t!("Yer imleri çubuğuna ekle"), MenuIcon::Lucide(L::Bookmark), move |_: &mut Window, cx: &mut App| {
+                let name = crate::i18n::td(&name);
+                crate::bookmarks::update(cx, |list| list.push(crate::bookmarks::Bookmark::for_tag(id, &name)));
+                if !cx.global::<crate::settings::Settings>().bookmarks_bar {
+                    crate::settings::update(cx, |s| s.bookmarks_bar = true);
+                }
+            })
+            .enabled(!on_bar),
+        ];
+        crate::fluent_menu::show_context(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+    }
+
     fn hd_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
         let top = cx.global::<crate::settings::Settings>().hd_pinned_top;
@@ -7572,6 +7605,16 @@ impl Workspace {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.sidebar_menu(path.clone(), window, cx);
+                    }),
+                )
+            })
+            // (issue 2549: a tag's row can go on the bookmarks bar)
+            .when_some(match &target3 { Location::Tag(id) => Some(*id), _ => None }, |d, id| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.tag_row_menu(id, window, cx);
                     }),
                 )
             })

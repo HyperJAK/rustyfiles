@@ -30,6 +30,22 @@ impl Bookmark {
     }
 }
 
+/// The target of a tag's bookmark: this and the tag's number (issue 2549). By number, so that a tag renamed in Settings is still the
+/// one the bookmark opens.
+pub const TAG_PREFIX: &str = "rustyfiles:tag:";
+
+/// The tag a bookmark's target names, if it is a tag's. Pure.
+pub fn tag_id(target: &str) -> Option<u32> {
+    target.trim().strip_prefix(TAG_PREFIX)?.parse().ok()
+}
+
+impl Bookmark {
+    /// The bookmark of a tag (issue 2549: "Allow adding tags to the bookmarks bar"), under the tag's name.
+    pub fn for_tag(id: u32, name: &str) -> Self {
+        Bookmark::Link { name: name.to_string(), target: format!("{TAG_PREFIX}{id}") }
+    }
+}
+
 /// Where a link leads: a path of this PC, or (`None`) a web address for the browser.
 pub fn local_path(target: &str) -> Option<PathBuf> {
     let t = target.trim();
@@ -248,7 +264,16 @@ pub fn to_html(items: &[Bookmark]) -> String {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: GPUI's own `test` attribute would come with it and stand for the standard one)
-    use super::{Bookmark, parse_html, to_html};
+    use super::{Bookmark, local_path, parse_html, tag_id, to_html};
+
+    #[test]
+    fn a_tag_bookmark_names_its_tag_and_is_no_path() {
+        let Bookmark::Link { name, target } = Bookmark::for_tag(7, "Work") else { panic!() };
+        assert_eq!((name.as_str(), tag_id(&target)), ("Work", Some(7)));
+        assert!(local_path(&target).is_none());
+        assert_eq!(tag_id("rustyfiles:tag:x"), None);
+        assert_eq!(tag_id(r"C:\tag"), None);
+    }
 
     const SAMPLE: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">

@@ -3578,5 +3578,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasöre erişim verilemedi", "Couldn't get access to the folder"),
     ("Yazarken alt klasörlerde de ara", "Search subfolders while typing"),
     ("Arama kutusu, yazmayı bıraktıktan yarım saniye sonra alt klasörleri de arar, Dosya Gezgini'ndeki gibi; kapalıyken yazmak bu klasörü süzer, Enter alt klasörleri arar", "Half a second after you stop typing, the search box searches the subfolders too, as File Explorer does; when off, typing filters this folder and Enter searches the subfolders"),
+    ("Yer imleri çubuğuna ekle", "Add to bookmarks bar"),
 ];
 
