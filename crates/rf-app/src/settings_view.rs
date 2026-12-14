@@ -4613,6 +4613,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)")),
             sw("thumbs-shell-first", p, s.shell_thumbnails_first, |s, v| s.shell_thumbnails_first = v),
         ));
+        // (issue 1745)
+        v.push(card(
+            p,
+            L::Cloud,
+            t!("Yalnızca çevrimiçi dosyalara küçük resim göster"),
+            Some(t!("OneDrive ve Google Drive dosyalarının küçük resmi Gezgin'deki gibi Windows'tan istenir")),
+            sw("thumbs-cloud", p, s.cloud_thumbnails, |s, v| s.cloud_thumbnails = v),
+        ));
         // (issue 2542)
         v.push(card(
             p,

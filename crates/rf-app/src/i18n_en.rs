@@ -3510,5 +3510,8 @@ pub const EN: &[(&str, &str)] = &[
     // Windows' thumbnails first (issue 2725)
     ("Sağlayıcısı olan türlerde Windows'un küçük resimlerini kullan", "Use Windows' thumbnails where a provider is installed"),
     ("Küçük resim sağlayıcısı kurulu her tür, Windows'un kendi önbelleğinden gelir (PSD ve SVG de)", "Every type with a thumbnail provider installed comes from Windows' own cache (PSD and SVG too)"),
+    // Thumbnails of online-only cloud files (issue 1745)
+    ("Yalnızca çevrimiçi dosyalara küçük resim göster", "Show thumbnails of online-only files"),
+    ("OneDrive ve Google Drive dosyalarının küçük resmi Gezgin'deki gibi Windows'tan istenir", "OneDrive and Google Drive files get their thumbnails from Windows, as in File Explorer"),
 ];
 

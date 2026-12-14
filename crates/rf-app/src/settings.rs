@@ -1770,6 +1770,9 @@ pub struct Settings {
     /// Every type with a registered thumbnail provider gets its thumbnail from the shell and Windows' own thumbnail cache, before
     /// any of our readers and without our disk copies (issue 2725). Off by default: our readers are faster on a cold cache.
     pub shell_thumbnails_first: bool,
+    /// Online-only cloud files (OneDrive, Google Drive) get thumbnails from the shell as in Explorer, which asks the sync program
+    /// for them (issue 1745). Off by default: a thumbnail provider that reads the file itself could make the file download.
+    pub cloud_thumbnails: bool,
     /// After extracting an archive into a new folder, that folder opens in a tab.
     pub open_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
@@ -2488,6 +2491,7 @@ impl Default for Settings {
             spring_folders: false,
             own_thumbnails: true,
             shell_thumbnails_first: false,
+            cloud_thumbnails: false,
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
             search_index: true,
@@ -2842,6 +2846,13 @@ pub fn tile_size_line() -> bool {
 }
 
 static TILE_SIZE_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Online-only cloud files get thumbnails too (`Settings::cloud_thumbnails`, issue 1745).
+pub fn cloud_thumbnails() -> bool {
+    CLOUD_THUMBNAILS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static CLOUD_THUMBNAILS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static TILE_NAME_LINES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
 
@@ -3243,6 +3254,7 @@ impl Settings {
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
+        CLOUD_THUMBNAILS.store(self.cloud_thumbnails, Ordering::Relaxed);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
         rf_win::dnd::set_plain_drag(match self.plain_drag {
             PlainDrag::Auto => 0,
