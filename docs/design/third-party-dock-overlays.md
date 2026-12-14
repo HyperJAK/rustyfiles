@@ -1,7 +1,8 @@
 # Third-party dock overlay host
 
 RustyFiles exposes the visible right island as an opt-in Win32 host for small
-third-party overlays. This is separate from the hidden `Shell_TrayWnd` tray
+third-party overlays, with a versioned discovery contract and a single
+consumer-written width request. This is separate from the hidden `Shell_TrayWnd` tray
 proxy, which exists only to preserve shell notification-area compatibility.
 
 ## Discovery
@@ -41,9 +42,9 @@ normal width. The consumer must clear its request when it shuts down.
 The slot rectangle is published separately from the whole glass rectangle.
 A consumer must create its non-activating overlay only inside the slot, not
 over the full island glass. The slot is measured in client-relative device
-pixels and is refreshed when the dock layout or the consumer's request changes. The overlay should not take focus, should not intercept pointer
-input, and should not assume the HWND survives a dock restart or display
-change.
+pixels and is refreshed when the dock layout or the consumer's request changes. The overlay should not take focus or intercept pointer input outside its
+reserved slot. It should not assume the HWND survives a dock restart or
+display change.
 
 ## Lifetime and refresh
 
@@ -63,7 +64,7 @@ window class, title, process-local identifier, or a generic plugin interface.
 
 ## Compatibility
 
-Version `1` is a small, read-only discovery contract. RustyFiles retains
-ownership of the island window and its layout. Third-party overlays are
-responsible for their own window lifetime and must not modify the host's
+Version `1` is a small discovery-and-slot-request contract. RustyFiles
+retains ownership of the island window and its layout. Third-party overlays
+are responsible for their own window lifetime and must not modify the host's
 styles, region, z-order, or input behavior.
