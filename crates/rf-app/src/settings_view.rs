@@ -3548,6 +3548,24 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.sidebar_text_percent = v as u16,
             ),
         )),
+        // (issue 1888: larger icons for a 4K screen)
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelLeft,
+            t!("Kenar çubuğunda simge boyutu"),
+            None,
+            dropdown(
+                "sidebar-icon-size",
+                p,
+                s.sidebar_icon_size.min(crate::settings::SIDEBAR_ICON_SIZES.len() as u8 - 1),
+                crate::settings::SIDEBAR_ICON_SIZES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { format!("{} px ({})", *px as u32, t!("varsayılan")) } else { format!("{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.sidebar_icon_size = v,
+            ),
+        )),
         (ag(AppearanceGroup::Sidebar), card(
             p,
             L::Rows3,

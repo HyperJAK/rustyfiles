@@ -3465,5 +3465,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Ctrl+Shift+D, D: sürücüsünü açar. Sürücü varsa aynı tuşlardaki komutun yerine geçer", "Ctrl+Shift+D opens drive D:. Where the drive exists, it takes the place of the command on the same keys"),
     ("Liste: simge boyutu", "List: icon size"),
     ("Liste: satır aralığı", "List: row spacing"),
+    ("Kenar çubuğunda simge boyutu", "Sidebar icon size"),
 ];
 

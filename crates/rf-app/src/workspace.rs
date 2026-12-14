@@ -7236,7 +7236,9 @@ impl Workspace {
         // the sidebar's own text size as a scale (1 when it follows the window's), for the text and the pin button beside it
         let text_scale = if text_percent == 0 { 1. } else { f32::from(text_percent.clamp(75, 125)) / 100. };
         // (Explorer's measures: its navigation pane's rows 32 px apart; 8 px less in a compact sidebar)
-        let row_h = sidebar_row_height(if metrics && !rail { 32. } else if windows_theme || rail { 36. } else { 32. }, compact, medium, extra_compact);
+        // (a larger icon chosen in Settings makes the row taller by as much: issue 1888)
+        let icon_extra = crate::settings::sidebar_icon_extra(cx.global::<crate::settings::Settings>());
+        let row_h = sidebar_row_height(if metrics && !rail { 32. } else if windows_theme || rail { 36. } else { 32. }, compact, medium, extra_compact) + icon_extra;
         let pin_target = if pin_indicator && !rail && windows_theme && (target.path().is_some() || matches!(target, Location::RecycleBin)) {
             Some(target.clone())
         } else {
@@ -7274,7 +7276,7 @@ impl Workspace {
         let windows_home = windows_icons && matches!(&target, Location::Home);
         let recycle_icon_watch = windows_icons && matches!(&target, Location::RecycleBin);
         let shell_icon = if windows_icons {
-            let icon_px = if rail { 18 } else { 16 };
+            let icon_px = if rail { 18 } else { 16 } + icon_extra as u32;
             match &target {
                 Location::Home => None,
                 Location::RecycleBin => {
@@ -7299,7 +7301,7 @@ impl Workspace {
                 }
             }
         } else if themed.is_none() && theme_names == crate::icon_theme::FOLDER_NAMES {
-            let icon_px = if rail { 18 } else { 16 };
+            let icon_px = if rail { 18 } else { 16 } + icon_extra as u32;
             target.path().and_then(|path| {
                 self.images.update(cx, |images, cx| images.custom_folder_icon_ui(path, icon_px, cx))
             })

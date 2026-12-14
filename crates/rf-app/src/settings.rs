@@ -1338,6 +1338,9 @@ pub struct Settings {
     pub list_icon_size: u8,
     /// Space added between the List layout's rows, a step of `LIST_ROW_SPACING` (issue 1685). 0, none: the rows as they were.
     pub list_row_spacing: u8,
+    /// The sidebar's icon size, a step of `SIDEBAR_ICON_SIZES` (issue 1888: "on my 4K monitor this is important"). 0, the 16 px it
+    /// always had; a larger icon makes its rows taller by as much.
+    pub sidebar_icon_size: u8,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
     /// suggestion, 2026-11-18). Duplicating a tab keeps its folder either way.
     pub new_tab_opens: NewTabOpens,
@@ -2303,6 +2306,7 @@ impl Default for Settings {
             recycle_row_size: 0,
             list_icon_size: 0,
             list_row_spacing: 0,
+            sidebar_icon_size: 0,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,
@@ -2842,6 +2846,14 @@ static TILE_NAME_LINES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU
 
 pub fn compact_items() -> bool {
     COMPACT_ITEMS.load(Ordering::Relaxed)
+}
+
+/// The sidebar's icon sizes in px (Settings › "Sidebar icon size", issue 1888); the first is the one it always had.
+pub const SIDEBAR_ICON_SIZES: [f32; 4] = [16., 20., 24., 32.];
+
+/// How much larger than the usual 16 px the sidebar's icons are drawn (and its rows made taller), for the size chosen.
+pub fn sidebar_icon_extra(s: &Settings) -> f32 {
+    SIDEBAR_ICON_SIZES[(s.sidebar_icon_size as usize).min(SIDEBAR_ICON_SIZES.len() - 1)] - SIDEBAR_ICON_SIZES[0]
 }
 
 /// The List layout's icon sizes in px (Settings › "List: icon size", issue 1685); the first is the one it always had.
