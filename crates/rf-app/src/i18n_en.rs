@@ -3565,5 +3565,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Etkin bölme vurgu renginde bir çerçeve ve hafif bir parıltı alır; kapalıyken yalnızca üstündeki ince çizgi gösterir", "The active pane gets a frame in the accent colour and a light glow; off, only the thin line along its top shows it"),
     ("Adres önerisi oklarla kutuya yazılsın", "Arrow keys fill in the address suggestion"),
     ("Aşağı ve Yukarı ok, öneri listesinde seçilen klasörün yolunu adres çubuğuna yazar; ardından \\ yazarak bir alt düzeye inersiniz, Dosya Gezgini'ndeki gibi", "Down and Up put the path of the folder highlighted in the suggestions into the address bar; type \\ next to go one level deeper, as in File Explorer"),
+    ("Kenar çubuğu sağda", "Sidebar on the right"),
+    ("Kenar çubuğu pencerenin sol kenarı yerine sağ kenarında durur; pencerenin geri kalanı yerinde kalır", "The sidebar stands at the window's right edge instead of its left; the rest of the window stays where it is"),
 ];
 

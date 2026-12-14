@@ -1104,6 +1104,9 @@ pub struct Settings {
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
+    /// The sidebar stands at the window's right edge instead of its left (issue 2312: asked by a user of the Arabic interface, which
+    /// reads from the right). Only the sidebar moves; the rest of the window keeps its order.
+    pub sidebar_right: bool,
     /// Pane widths (drag the pane edge to resize).
     pub sidebar_width: f32,
     /// Width used only while the Windows File Explorer look is enabled.
@@ -2288,6 +2291,7 @@ impl Default for Settings {
             dialog_placement: DialogPlacement::default(),
             sidebar_open: true,
             sidebar_rail: false,
+            sidebar_right: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             sidebar_text_percent: 0,
             sidebar_compact: false,

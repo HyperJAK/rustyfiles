@@ -3598,6 +3598,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Açıkken kenar çubuğu dar bir simge şeridine dönüşür ve üstüne gelince açılır. Kenarını sürükleyerek de değiştirebilirsiniz.")),
             sw("sidebar-rail", p, s.sidebar_rail, |s, v| s.sidebar_rail = v),
         )),
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelRight,
+            t!("Kenar çubuğu sağda"),
+            Some(t!("Kenar çubuğu pencerenin sol kenarı yerine sağ kenarında durur; pencerenin geri kalanı yerinde kalır")),
+            sw("sidebar-right", p, s.sidebar_right, |s, v| s.sidebar_right = v),
+        )),
         (ag(AppearanceGroup::Files), card(
             p,
             L::Rows2,
