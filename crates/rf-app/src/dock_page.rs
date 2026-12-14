@@ -615,6 +615,17 @@ pub(crate) fn entries() -> Vec<Entry> {
             Some(t!("Açıkken Alt+Tab paneli sıvı camla açılır. Kapalıyken panel düz ve opak bir zeminle açılır: cam da yok, saydamlık da yok.")),
             Control::Switch(|s| s.dock_switcher_glass, |s, v| s.dock_switcher_glass = v),
         ),
+        // (issue 1485: in a full-screen game Windows' old Alt+Tab opened, by design; this asks for ours there too)
+        e(
+            "dock-switcher-over-fullscreen",
+            "dock_switcher_over_fullscreen",
+            General,
+            dock,
+            L::Maximize,
+            t!("Alt+Tab tam ekran programların üzerinde de açılsın"),
+            Some(t!("Açıkken tam ekran bir oyun ya da program öndeyken de Alt+Tab rustyfiles'ın geçiş panelini açar. Kapalıyken orada Windows'un kendi Alt+Tab'ı çalışır; o, bir oyunu tam ekrandan çıkarmayı bilir.")),
+            Control::Switch(|s| s.dock_switcher_over_fullscreen, |s, v| s.dock_switcher_over_fullscreen = v),
+        ),
         // (the name of the setting is still `dock_start_grow`: it was the Start panel's, and now every panel's)
         e(
             "dock-start-grow",
@@ -1550,7 +1561,7 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_over_fullscreen", "dock_start_grow"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_command", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
         assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_peek", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_volume_mixer", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds", "dock_language_hint"]);
