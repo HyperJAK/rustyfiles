@@ -47,6 +47,9 @@ const CODE_COMBO_SEARCH: u32 = 21;
 const CODE_COMBO_APP_TEN: u32 = 22;
 // (Win+Tab with no Explorer, issue 2731)
 const CODE_COMBO_TASK_VIEW: u32 = 23;
+// (Win+A and Win+N with no Explorer, issue 2736)
+const CODE_COMBO_QUICK_SETTINGS: u32 = 24;
+const CODE_COMBO_NOTIFICATIONS: u32 = 25;
 
 fn effect_code(e: Effect) -> u32 {
     match e {
@@ -96,6 +99,8 @@ impl Posted {
             Posted::WinCombo(Combo::SystemMenu) => CODE_COMBO_SYSTEM_MENU,
             Posted::WinCombo(Combo::Search) => CODE_COMBO_SEARCH,
             Posted::WinCombo(Combo::TaskView) => CODE_COMBO_TASK_VIEW,
+            Posted::WinCombo(Combo::QuickSettings) => CODE_COMBO_QUICK_SETTINGS,
+            Posted::WinCombo(Combo::Notifications) => CODE_COMBO_NOTIFICATIONS,
             Posted::Chord { effect, seq } => (u32::from(seq) << 16) | (CODE_CHORD + effect_code(effect)),
         }
     }
@@ -116,6 +121,8 @@ impl Posted {
             CODE_COMBO_SEARCH => Some(Posted::WinCombo(Combo::Search)),
             CODE_COMBO_APP_TEN => Some(Posted::WinCombo(Combo::App(9))),
             CODE_COMBO_TASK_VIEW => Some(Posted::WinCombo(Combo::TaskView)),
+            CODE_COMBO_QUICK_SETTINGS => Some(Posted::WinCombo(Combo::QuickSettings)),
+            CODE_COMBO_NOTIFICATIONS => Some(Posted::WinCombo(Combo::Notifications)),
             c @ CODE_COMBO_APP..=14 => Some(Posted::WinCombo(Combo::App((c - CODE_COMBO_APP) as u8))),
             c if c >= CODE_CHORD => effect_of(c - CODE_CHORD).map(|effect| Posted::Chord { effect, seq: (v >> 16) as u16 }),
             _ => None,
@@ -216,6 +223,11 @@ mod tests {
         assert_eq!(Posted::decode(Posted::WinCombo(Combo::NextLayout).encode()), Some(Posted::WinCombo(Combo::NextLayout)));
         assert!(Posted::WinCombo(Combo::NextLayout).encode() < CODE_CHORD, "the layout key stays below the chords' codes");
         assert_eq!(Posted::decode(Posted::WinCombo(Combo::Settings).encode()), Some(Posted::WinCombo(Combo::Settings)));
+        // (issue 2736: Win+A and Win+N with no Explorer)
+        for c in [Combo::QuickSettings, Combo::Notifications] {
+            assert_eq!(Posted::decode(Posted::WinCombo(c).encode()), Some(Posted::WinCombo(c)));
+            assert!(Posted::WinCombo(c).encode() < CODE_CHORD, "{c:?} stays below the chords' codes");
+        }
         assert!(Posted::WinCombo(Combo::Settings).encode() < CODE_CHORD, "Win+I stays below the chords' codes");
         for view in [View::Emoji, View::Clipboard] {
             let p = Posted::WinCombo(Combo::InputPanel(view));

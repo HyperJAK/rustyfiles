@@ -177,6 +177,25 @@ pub fn open_search(cx: &mut App) -> bool {
     }
 }
 
+/// Win+A with no Explorer (issue 2736): the control centre, as a click on the right island's network symbol. False when no Dock
+/// runs, or the Dock's own control centre is off (its symbol then asks Windows, and with no Explorer nobody answers).
+pub fn open_quick_settings(cx: &mut App) -> bool {
+    if cx.try_global::<host::Host>().is_none() || !cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_control_centre) {
+        return false;
+    }
+    panel::toggle_control_centre_on(host::MonId::HOME, cx);
+    true
+}
+
+/// Win+N with no Explorer (issue 2736): the notification panel, as a click on the bell. False as for [`open_quick_settings`].
+pub fn open_notifications(cx: &mut App) -> bool {
+    if cx.try_global::<host::Host>().is_none() || !cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_own_notifications) {
+        return false;
+    }
+    panel::toggle_notifications_on(host::MonId::HOME, cx);
+    true
+}
+
 /// Win+1 .. Win+9: the home dock's `n`-th app (0-based), as a click on its icon (issue 91).
 pub fn open_app_number(n: usize, cx: &mut App) {
     if let Some(island) = host::middle_island_on(host::MonId::HOME, cx) {

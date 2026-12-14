@@ -112,6 +112,11 @@ pub trait Actions {
     /// Win+Tab with no Explorer: our window switcher, open until a window is chosen (Explorer's Task View is not there). False when
     /// it could not be opened.
     fn open_task_view(&mut self) -> bool;
+    /// Win+A with no Explorer: our control centre, as a click on the network symbol (issue 2736). False when no Dock runs or the
+    /// Dock's own control centre is switched off.
+    fn open_quick_settings(&mut self) -> bool;
+    /// Win+N with no Explorer: our notification panel, as a click on the bell (issue 2736). False as for Win+A.
+    fn open_notifications(&mut self) -> bool;
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
@@ -231,6 +236,25 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("win+tab: the window switcher");
             } else {
                 a.log("win+tab: the window switcher could not be opened");
+            }
+        }
+        // (issue 2736: with no Explorer Win+A and Win+N did nothing; the Dock's own panels answer them)
+        Posted::WinCombo(Combo::QuickSettings) => {
+            if log_only {
+                a.log("win+a: would open the control centre (log only)");
+            } else if a.open_quick_settings() {
+                a.log("win+a: the control centre");
+            } else {
+                a.log("win+a: no control centre of the Dock to open");
+            }
+        }
+        Posted::WinCombo(Combo::Notifications) => {
+            if log_only {
+                a.log("win+n: would open the notifications (log only)");
+            } else if a.open_notifications() {
+                a.log("win+n: the notifications");
+            } else {
+                a.log("win+n: no notification panel of the Dock to open");
             }
         }
         Posted::WinCombo(Combo::Search) => {
@@ -367,6 +391,14 @@ impl Actions for GpuiActions<'_> {
 
     fn open_task_view(&mut self) -> bool {
         crate::shell::switcher::open_preview(self.cx)
+    }
+
+    fn open_quick_settings(&mut self) -> bool {
+        crate::dock::open_quick_settings(self.cx)
+    }
+
+    fn open_notifications(&mut self) -> bool {
+        crate::dock::open_notifications(self.cx)
     }
 
     fn open_windows_settings(&mut self) {
@@ -715,6 +747,8 @@ mod tests {
         run_works: bool,
         quick_searches: u32,
         task_views: u32,
+        /// Win+A, Win+N (issue 2736).
+        panels: Vec<&'static str>,
         snips: u32,
         input_panels: Vec<View>,
         layouts: u32,
@@ -753,6 +787,14 @@ mod tests {
         }
         fn open_task_view(&mut self) -> bool {
             self.task_views += 1;
+            true
+        }
+        fn open_quick_settings(&mut self) -> bool {
+            self.panels.push("quick settings");
+            true
+        }
+        fn open_notifications(&mut self) -> bool {
+            self.panels.push("notifications");
             true
         }
 
@@ -1052,6 +1094,20 @@ mod tests {
         handle(Posted::WinCombo(rf_win::winkey::Combo::Settings), false, &shared(), &mut f);
         assert_eq!(f.settings, 1);
         assert_eq!(f.lines.last().unwrap(), "win+i: opened Windows Settings");
+    }
+
+    #[test]
+    fn win_a_and_win_n_open_the_docks_panels_and_nothing_in_log_only_mode() {
+        // (issue 2736: with no Explorer nothing answered them)
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::QuickSettings), true, &shared(), &mut f);
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), true, &shared(), &mut f);
+        assert!(f.panels.is_empty());
+        handle(Posted::WinCombo(rf_win::winkey::Combo::QuickSettings), false, &shared(), &mut f);
+        assert_eq!(f.lines.last().unwrap(), "win+a: the control centre");
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), false, &shared(), &mut f);
+        assert_eq!(f.lines.last().unwrap(), "win+n: the notifications");
+        assert_eq!(f.panels, ["quick settings", "notifications"]);
     }
 
     #[test]
