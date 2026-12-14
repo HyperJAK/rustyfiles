@@ -1137,8 +1137,8 @@ impl Render for RightIsland {
                 div()
                     .id("dock-third-party-overlay-slot")
                     .flex_shrink_0()
-                    .when(!vertical, |d| d.w(px(self.overlay_extra * k)).h(px(plan::SIDE_HEIGHT * k)))
-                    .when(vertical, |d| d.h(px(self.overlay_extra * k)).w(px(plan::SIDE_HEIGHT * k))),
+                    .when(!vertical, |d| d.w(px(self.overlay_extra * k)).h(px(super::host::side_height_on(mon, cx) * k)))
+                    .when(vertical, |d| d.h(px(self.overlay_extra * k)).w(px(super::host::side_height_on(mon, cx) * k))),
             )
         } else {
             if let Some((_, hwnd)) = super::host::island_window_on(mon, Kind::Right, cx) {
