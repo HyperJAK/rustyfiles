@@ -411,7 +411,9 @@ impl FolderView {
         // (the row of Open, which a variant of it can sit beside: in a new tab for a folder, as administrator for a program)
         let mut open_row = None;
         if mp.open {
-            let item = Item::action(t!("Aç"), open_icon, act(me, |v, _, cx| v.open_selected(cx))).hint(crate::keymap_editor::menu_keys("Enter", cx));
+            let item = Item::action(t!("Aç"), open_icon, act(me, |v, _, cx| v.open_selected_from_menu(cx)));
+            // (in an Open/Save window Enter picks the file while this opens it in its program: issue 1267)
+            let item = if self.is_picking() { item } else { item.hint(crate::keymap_editor::menu_keys("Enter", cx)) };
             if mp.in_more("open") {
                 demoted.push(item);
             } else {
