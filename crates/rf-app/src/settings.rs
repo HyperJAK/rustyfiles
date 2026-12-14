@@ -1079,6 +1079,9 @@ pub struct Settings {
     pub theme: ThemePref,
     /// UI language (`system` follows the Windows UI language).
     pub language: Lang,
+    /// The language list offers the right-to-left translations too (Arabic, Hebrew, Persian), marked experimental: they are drawn
+    /// left to right until GPUI can lay a window out the other way (issue 2481).
+    pub rtl_languages: bool,
     pub default_view: DefaultView,
     /// The size a folder without a layout of its own opens at (Discussion 730): the row size of Details and List, and the tile size
     /// of the grid, as indexes of their size steps (0 the smallest, 4 the largest).
@@ -2279,6 +2282,7 @@ impl Default for Settings {
         Self {
             theme: ThemePref::System,
             language: Lang::System,
+            rtl_languages: false,
             default_view: DefaultView::Adaptive,
             default_row_size: 1,
             default_grid_size: 2,

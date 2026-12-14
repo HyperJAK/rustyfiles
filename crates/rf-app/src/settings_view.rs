@@ -1928,10 +1928,21 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 p,
                 s.language,
                 std::iter::once((Lang::System, t!("Sistem ayarını kullan").to_string()))
-                    .chain(Lang::all().into_iter().map(|l| (l, l.native_name().to_string())))
+                    // (a right-to-left language chosen with the switch below stays in the list after the switch is turned off)
+                    .chain(Lang::all_with(s.rtl_languages || s.language.is_rtl()).into_iter().map(|l| {
+                        let name = if l.is_rtl() { format!("{} ({})", l.native_name(), t!("deneysel")) } else { l.native_name().to_string() };
+                        (l, name)
+                    }))
                     .collect(),
                 |s, v| s.language = v,
             ),
+        ),
+        card(
+            p,
+            L::FlaskConical,
+            t!("Sağdan sola yazılan diller (deneysel)"),
+            Some(t!("Dil listesinde Arapça, İbranice ve Farsça da görünür. Pencere henüz soldan sağa çizilir: karışık metinlerin sırası ve uzun metinlerin satırları bozuk görünebilir")),
+            sw("rtl-langs", p, s.rtl_languages, |s, v| s.rtl_languages = v),
         ),
         card(
             p,

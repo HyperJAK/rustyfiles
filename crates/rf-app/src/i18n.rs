@@ -73,8 +73,15 @@ impl Lang {
     /// Every language offered: Turkish, English, then the locale files, by name. Right-to-left
     /// languages are left out until GPUI lays text out right to left (they draw reversed now).
     pub fn all() -> Vec<Lang> {
+        Lang::all_with(false)
+    }
+
+    /// [`Lang::all`], with the right-to-left languages too when `rtl` (Settings › "right-to-left languages (experimental)", issue
+    /// 2481: Arabic users had no way to try the finished translation at all; they are drawn left to right until GPUI can lay a
+    /// window out the other way).
+    pub fn all_with(rtl: bool) -> Vec<Lang> {
         let mut v = vec![Lang::Tr, Lang::En];
-        let mut others: Vec<Lang> = (0..LOCALES.len() as u16).map(Lang::Other).filter(|l| !l.is_rtl()).collect();
+        let mut others: Vec<Lang> = (0..LOCALES.len() as u16).map(Lang::Other).filter(|l| rtl || !l.is_rtl()).collect();
         others.sort_by_key(|l| l.native_name().to_lowercase());
         v.extend(others);
         v
@@ -82,7 +89,7 @@ impl Lang {
 }
 
 impl Lang {
-    fn is_rtl(self) -> bool {
+    pub fn is_rtl(self) -> bool {
         RTL.contains(&self.code())
     }
 }
@@ -500,6 +507,13 @@ mod tests {
             assert!(!l.is_rtl());
         }
         assert_eq!(match_tag("ar-SA"), Lang::En);
+        // the experimental switch adds the right-to-left translations, and only those (issue 2481)
+        let with = Lang::all_with(true);
+        assert!(Lang::all().iter().all(|l| with.contains(l)));
+        assert!(with.iter().filter(|l| !Lang::all().contains(l)).all(|l| l.is_rtl()));
+        if let Some(i) = LOCALES.iter().position(|l| l.0 == "ar") {
+            assert!(with.contains(&Lang::Other(i as u16)));
+        }
         if let Some(i) = LOCALES.iter().position(|l| l.0 == "de-DE") {
             assert_eq!(match_tag("de-AT"), Lang::Other(i as u16));
         }

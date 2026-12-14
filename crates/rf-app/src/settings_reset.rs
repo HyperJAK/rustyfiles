@@ -164,6 +164,7 @@ pub fn changed_all(settings: &Settings) -> Vec<&'static str> {
 const FIELD_NAMES: &[&str] = &[
 
     "theme", "language", "default_view", "default_row_size", "default_grid_size", "show_hidden", 
+    "rtl_languages",
     "preview_open", "picker_preview_open", "picker_sidebar_rail", "picker_see_through", 
     "picker_size", "dialog_placement", "sidebar_open", "sidebar_rail", "sidebar_width", "explorer_sidebar_width", 
     "sidebar_right",
@@ -262,7 +263,7 @@ const FIELD_NAMES: &[&str] = &[
 /// reset-all alone) or kept ([`KEEP_ALWAYS`] / [`KEEP_PRIVATE`]).
 const FIELDS_ON: &[(Sub, &[&str])] = &[
 
-    (Sub::GeneralLanguage, &["binary_prefixes", "date_format", "decimal_sizes", "language", "quick_setup_closed", "startup", "tips_off"]),
+    (Sub::GeneralLanguage, &["binary_prefixes", "date_format", "decimal_sizes", "language", "quick_setup_closed", "rtl_languages", "startup", "tips_off"]),
     (Sub::GeneralStartup, &["quick_setup_closed", "run_in_background", "startup", "startup_pages", "tips_off"]),
     (Sub::GeneralOps, &["conflicts_in_dialog", "notify_long_ops", "sound_long_ops", "status_clear_hours", "transfer_progress"]),
     (Sub::GeneralBackup, &[]),
