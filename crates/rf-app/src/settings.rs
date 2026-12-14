@@ -365,6 +365,10 @@ pub enum DockAppsWhere {
     /// The main screen's dock shows every running app, the other screens' docks only the apps whose windows are on them (pins on
     /// every dock), as Windows' taskbar can do (issue 907).
     Main,
+    /// The pins are on the main screen's dock only; every dock shows the running apps whose windows are on its own screen (issue 1644:
+    /// the pins were on every dock, so a second screen's dock was crowded with apps it did not run).
+    #[serde(rename = "pinsmain")]
+    PinsMain,
 }
 
 impl DockAppsWhere {
@@ -373,7 +377,7 @@ impl DockAppsWhere {
         match self {
             DockAppsWhere::All => rf_win::dock::monitors::AppsWhere::Everywhere,
             DockAppsWhere::Main if home => rf_win::dock::monitors::AppsWhere::Everywhere,
-            DockAppsWhere::Window | DockAppsWhere::Main => rf_win::dock::monitors::AppsWhere::WindowMonitor,
+            DockAppsWhere::Window | DockAppsWhere::Main | DockAppsWhere::PinsMain => rf_win::dock::monitors::AppsWhere::WindowMonitor,
         }
     }
 

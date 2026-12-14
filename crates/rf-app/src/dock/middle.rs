@@ -385,7 +385,9 @@ impl MiddleIsland {
         self.last_foreground = foreground;
         // (the task list comes in Z order; the island's order must not follow the clicks)
         let groups = model::keep_order(&mut self.seen_order, groups);
-        let mut items = model::merge(&self.pins, groups, foreground);
+        // (issue 1644: with the pins on the main screen's dock only, another screen's dock lists just its own running apps)
+        let pins: &[_] = if host::pins_here(self.mon, cx) { &self.pins } else { &[] };
+        let mut items = model::merge(pins, groups, foreground);
         // what the user left out of the island or wants a line in (Settings › Dock)
         if let Some(s) = cx.try_global::<Settings>() {
             let hidden = model::HiddenPlaces { recycle_bin: s.dock_hide_recycle_bin, downloads: s.dock_hide_downloads };

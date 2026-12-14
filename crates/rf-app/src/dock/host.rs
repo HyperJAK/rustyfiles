@@ -807,6 +807,13 @@ pub fn apps_rule(mon: MonId, cx: &App) -> (monitors::AppsWhere, isize) {
     monitors::rule_for(h.docks.len(), h.prefs.apps_where.rule_on(mon == MonId::HOME), handle)
 }
 
+/// Whether this monitor's dock shows the pinned apps: every dock does, except the other screens' docks when the pins are on the main
+/// screen's only (issue 1644). A single dock always does.
+pub fn pins_here(mon: MonId, cx: &App) -> bool {
+    let Some(h) = cx.try_global::<Host>() else { return true };
+    mon == MonId::HOME || h.docks.len() <= 1 || h.prefs.apps_where != crate::settings::DockAppsWhere::PinsMain
+}
+
 /// How many docks there are (1: today's single dock).
 pub fn dock_count(cx: &App) -> usize {
     cx.try_global::<Host>().map_or(1, |h| h.docks.len())
@@ -3311,6 +3318,10 @@ mod tests {
         assert_eq!(crate::settings::DockAppsWhere::Main.rule_on(true), rf_win::dock::monitors::AppsWhere::Everywhere);
         assert_eq!(crate::settings::DockAppsWhere::Main.rule_on(false), rf_win::dock::monitors::AppsWhere::WindowMonitor);
         assert_eq!(crate::settings::DockAppsWhere::Window.rule_on(true), rf_win::dock::monitors::AppsWhere::WindowMonitor);
+        // (issue 1644: the main screen's dock too lists only the apps whose windows are on it)
+        assert_eq!(crate::settings::DockAppsWhere::PinsMain.rule_on(true), rf_win::dock::monitors::AppsWhere::WindowMonitor);
+        let back: crate::settings::Settings = toml::from_str("dock_apps_where = \"pinsmain\"\n").unwrap();
+        assert_eq!(back.dock_apps_where, crate::settings::DockAppsWhere::PinsMain);
     }
 
     #[test]
