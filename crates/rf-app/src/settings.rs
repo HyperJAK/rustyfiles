@@ -1691,6 +1691,10 @@ pub struct Settings {
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
     pub row_selection_box: bool,
+    /// In the Details view an item is taken only by its name or its icon, as XYplorer can (issue 2784): a press on the rest of the
+    /// row is a press on the list's empty space (a double click there goes up, a press starts a selection box), and a selection box
+    /// selects only the items whose name or icon it touches. Off: the whole row takes the item, as before.
+    pub name_only_selection: bool,
     pub select_previous_on_up: bool,
     pub decimal_sizes: bool,
     /// With binary sizes: KiB, MiB, GiB instead of Explorer's KB, MB, GB (a request on Discord, 2026-11-23).
@@ -2562,6 +2566,7 @@ impl Default for Settings {
             vim_keys: false,
             double_click_up: true,
             row_selection_box: true,
+            name_only_selection: false,
             select_previous_on_up: true,
             decimal_sizes: false,
             binary_prefixes: false,

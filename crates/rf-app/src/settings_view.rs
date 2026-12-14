@@ -4973,6 +4973,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
     ));
+    // (issue 2784)
+    v.push(card(
+        p,
+        L::TextCursorInput,
+        t!("Yalnızca ada ve simgeye tıklayınca seç"),
+        Some(t!("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.")),
+        sw("name-only-sel", p, s.name_only_selection, |s, v| s.name_only_selection = v),
+    ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
         p,

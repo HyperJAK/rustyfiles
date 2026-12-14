@@ -3610,5 +3610,8 @@ pub const EN: &[(&str, &str)] = &[
     // No rim on the glass of a window that fills the screen (issue 2755)
     ("Ekranı kaplayan pencerede kenar kırılması olmasın", "No edge refraction on a window that fills the screen"),
     ("Büyütülmüş ya da tam ekran bir pencerenin camı kenarlarında bükülmez, ışık ve gölge çizgisi almaz; kenarlar ekranın kenarında düz kalır.", "The glass of a maximized or full-screen window doesn't bend at its edges and gets no light or shade line there; the edges stay flat against the screen's edges."),
+    // issue 2784
+    ("Yalnızca ada ve simgeye tıklayınca seç", "Select only by clicking the name or the icon"),
+    ("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.", "In the Details view. The rest of a row counts as empty space: a double click there goes up, and a selection box selects only the items whose name or icon it touches."),
 ];
 
