@@ -3414,6 +3414,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         (ag(AppearanceGroup::Tabs), card(
             p,
+            L::ArrowLeftRight,
+            t!("Fare tekerleği sekmeler arasında geçsin"),
+            Some(t!("İmleç sekmelerin üzerindeyken tekerleği çevirmek bir sonraki ya da önceki sekmeye geçer.")),
+            sw("tab-wheel", p, s.tab_wheel_switches, |s, v| s.tab_wheel_switches = v),
+        )),
+        (ag(AppearanceGroup::Tabs), card(
+            p,
             L::PanelLeft,
             t!("Dikey sekmeler"),
             Some(t!("Sekmeler, tarayıcılardaki dikey sekmeler gibi pencerenin solunda bir sütunda durur; üstte bir şeritte değil.")),

@@ -770,6 +770,8 @@ pub struct Workspace {
     sidebar_edge: i8,
     _sidebar_edge_task: Option<Task<()>>,
     tab_scrolled_to: Option<usize>,
+    /// Wheel travel over the tab strip not yet worth a whole notch (Settings > "The wheel over the tabs switches them", issue 1776).
+    tab_wheel_rest: f32,
     /// Whether the last frame drew the tabs in the column at the left (issue 1790): a change of it starts the other strip at
     /// the top of its own list.
     tabs_vertical: bool,
@@ -2224,6 +2226,7 @@ impl Workspace {
             sidebar_edge: 0,
             _sidebar_edge_task: None,
             tab_scrolled_to: None,
+            tab_wheel_rest: 0.,
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
@@ -2993,6 +2996,25 @@ impl Workspace {
         self.finish_address_edit();
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// The wheel turned over the strip of tabs. With Settings > "The wheel over the tabs switches them" on, each notch moves one tab
+    /// (down or right: the next, up or left: the previous, stopping at the ends) instead of scrolling the strip (issue 1776: asked for
+    /// as in QTTabBar). Off: the strip scrolls, as before.
+    fn wheel_over_tabs(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<crate::settings::Settings>().tab_wheel_switches || self.tabs.len() < 2 {
+            return;
+        }
+        cx.stop_propagation();
+        let lines = match ev.delta {
+            ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
+            ScrollDelta::Pixels(p) => f32::from(if p.y != px(0.) { p.y } else { p.x }) / 16.0,
+        };
+        // (a touchpad sends many small steps: they add up to a notch before a tab changes)
+        let notches = rf_win::appvolume::take_notches(&mut self.tab_wheel_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
+        if let Some(ix) = tab_after_wheel(self.active, self.tabs.len(), notches) {
+            self.activate(ix, window, cx);
+        }
     }
 
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -4465,7 +4487,9 @@ impl Workspace {
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
             // Keep TitleBar's WindowControlArea::Drag from making tabs HTCAPTION on Windows (which skips SetCapture and breaks tab drag-out).
-            .occlude();
+            .occlude()
+            // (issue 1776: with the setting on, the wheel over the tabs moves to the next or previous tab, as in QTTabBar)
+            .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| this.wheel_over_tabs(ev, window, cx)));
         if self.tab_scrolled_to != Some(self.active) {
             // only when the active tab changes, so manual scrolling is not fought every frame
             self.tab_scrolled_to = Some(self.active);
@@ -11710,6 +11734,33 @@ pub(crate) fn tab_index_for_number(num: usize, tab_count: usize, enabled: bool, 
     } else {
         let ix = num - 1;
         (ix < tab_count).then_some(ix)
+    }
+}
+
+/// The tab a turn of `notches` of the wheel over the tab strip moves to from `active` (issue 1776). The wheel turned towards the user
+/// (negative, as the toolkit reports it) goes on to the tabs on the right, away from the user back to the left; it stops at the first
+/// and the last tab. `None`: no notch, or already at that end.
+fn tab_after_wheel(active: usize, tab_count: usize, notches: i32) -> Option<usize> {
+    if notches == 0 || tab_count == 0 {
+        return None;
+    }
+    let ix = (active as i64 - notches as i64).clamp(0, tab_count as i64 - 1) as usize;
+    (ix != active).then_some(ix)
+}
+
+#[cfg(test)]
+mod tab_wheel_tests {
+    use super::tab_after_wheel;
+
+    #[test]
+    fn the_wheel_steps_through_the_tabs_and_stops_at_the_ends() {
+        assert_eq!(tab_after_wheel(1, 4, -1), Some(2), "turned down: the next tab");
+        assert_eq!(tab_after_wheel(1, 4, 1), Some(0), "turned up: the previous tab");
+        assert_eq!(tab_after_wheel(1, 4, -5), Some(3), "a fast turn stops at the last tab");
+        assert_eq!(tab_after_wheel(3, 4, -1), None, "already the last");
+        assert_eq!(tab_after_wheel(0, 4, 2), None, "already the first");
+        assert_eq!(tab_after_wheel(2, 4, 0), None);
+        assert_eq!(tab_after_wheel(0, 0, -1), None);
     }
 }
 
