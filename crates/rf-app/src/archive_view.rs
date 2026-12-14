@@ -612,6 +612,45 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
     });
 }
 
+/// Whether `p` lies inside an archive, told by the names of its folders alone (no disk access, for the UI thread): an archive there
+/// cannot be listed in place, only the archive file on the disk can (issue 1118).
+pub fn is_nested(p: &Path) -> bool {
+    p.parent().is_some_and(is_browsable_path_by_name)
+}
+
+/// Opens an archive that lies inside another one like a folder: it is extracted first (Status Center shows the progress), and
+/// `then` gets the extracted copy, an archive on the disk that browses like any other.
+///
+/// WHY (issue 1118: "foo.7z/bar.7z/" showed an empty folder). A path inside an archive is split at its first archive, so the inner
+/// archive was taken for a folder of the outer one and listed with nothing in it. A first version: the address shows the copy's
+/// place in the temp folder, and changes made inside it do not go back into the outer archive.
+pub fn open_nested(cx: &mut gpui_kit::App, path: PathBuf, then: impl FnOnce(PathBuf, &mut gpui_kit::App) + 'static) {
+    let title = format!("{} {}", t!("Arşivden açılıyor:"), names(std::slice::from_ref(&path)));
+    let copy: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let put = copy.clone();
+    crate::status_center::start_with(
+        cx,
+        title,
+        move |t| {
+            let cancel = t.cancel.clone();
+            let mut prog = crate::status_center::archive_progress_pub(&t);
+            match extract_items(&[path], &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
+                Ok(mut r) => {
+                    *put.lock().unwrap() = r.pop();
+                    Ok(true)
+                }
+                Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => Ok(false),
+                Err(e) => Err(e),
+            }
+        },
+        Some(Box::new(move |ok, cx| {
+            if let Some(p) = copy.lock().unwrap().take().filter(|_| ok) {
+                then(p, cx);
+            }
+        })),
+    );
+}
+
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
 /// paste what was there before), the items are extracted, then the copies go on the clipboard
 /// unless something else was copied meanwhile. Cut copies: the archive is left as it is.
@@ -752,6 +791,15 @@ fn names(paths: &[PathBuf]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1118: an archive inside an archive is told by its folders' names; one on the disk is not nested.
+    #[test]
+    fn an_archive_in_an_archive_is_nested() {
+        assert!(super::is_nested(Path::new(r"C:\x\foo.7z\bar.7z")));
+        assert!(super::is_nested(Path::new(r"C:\x\foo.zip\deep\bar.zip")));
+        assert!(!super::is_nested(Path::new(r"C:\x\bar.7z")));
+        assert!(!super::is_nested(Path::new(r"C:\x\zips\bar.7z")));
+    }
+
     use super::*;
 
     #[test]
