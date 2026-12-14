@@ -1330,6 +1330,12 @@ fn step_quick_look(forward: bool, cx: &mut App) {
         if ws.read(cx).picker.is_some() {
             continue;
         }
+        let on_current = handle
+            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .unwrap_or(true);
+        if !on_current {
+            continue;
+        }
         let done = handle
             .update(cx, |_, _, cx| {
                 let view = ws.read(cx).active_tab().clone();
@@ -1368,6 +1374,12 @@ pub fn save_all_sessions(cx: &mut App) {
     for (handle, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
         if ws.read(cx).picker.is_some() {
+            continue;
+        }
+        let on_current = handle
+            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .unwrap_or(true);
+        if !on_current {
             continue;
         }
         let _ = handle.update(cx, |_, window, cx| {
@@ -1620,6 +1632,12 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         // an Open/Save picker is another app's dialog: a launch never becomes one of its tabs
         // (with only a picker open, rustyfiles started from the Start menu opened in it)
         if ws.read(cx).picker.is_some() {
+            continue;
+        }
+        let on_current = handle
+            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .unwrap_or(true);
+        if !on_current {
             continue;
         }
         let (target, sel) = (loc.clone(), select.clone());
