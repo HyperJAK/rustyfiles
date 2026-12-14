@@ -1347,9 +1347,15 @@ fn item_icons(item: &DockItem) -> Option<Vec<IconSource>> {
 /// then leave for a window's icon: every mini program, and every page of the same engine, shared one cached picture.) A place's key
 /// is that of its first source.
 fn icon_sources(items: &[DockItem]) -> Vec<Option<(String, Vec<IconSource>)>> {
+    // (issues 2663 and 2678: a browser's pin and a site pinned as a shortcut that starts the same browser, neither with an
+    // AppUserModelID of its own, both had the browser's program as their key; the icons are kept by key, so the two drew one
+    // picture, the site's on the browser or the browser's on the site. An app whose key another app has too is kept under its
+    // own icon as well.)
+    let shared = |key: &str| items.iter().filter(|i| matches!(i, DockItem::App(o) if o.key == key)).count() > 1;
     items
         .iter()
         .map(|i| match i {
+            DockItem::App(a) if shared(&a.key) => Some((format!("app:{}|{}", a.key, plan::icon_key(&a.icon)), a.icon_chain())),
             DockItem::App(a) => Some((format!("app:{}", a.key), a.icon_chain())),
             _ => item_icons(i).and_then(|srcs| srcs.first().map(|first| (plan::icon_key(first), srcs.clone()))),
         })
@@ -2140,6 +2146,23 @@ mod tests {
     use super::format_task_title;
     use super::nth_app;
     use super::take_idle_pins;
+
+    #[test]
+    fn two_pins_of_one_program_keep_their_own_pictures() {
+        use rf_win::dock::{DockApp, DockItem, IconSource};
+        use std::path::PathBuf;
+        let firefox = r"c:\program files\mozilla firefox\firefox.exe";
+        let app = |name: &str, icon: IconSource| DockItem::App(DockApp { key: firefox.into(), name: name.into(), pinned: true, launch: None, icon, active: false, windows: Vec::new() });
+        let browser = app("Firefox", IconSource::File(PathBuf::from(firefox)));
+        let site = app("Twitch", IconSource::Resource { file: PathBuf::from(r"C:\icons\twitch.ico"), index: 0 });
+        // (issues 2663, 2678) the same key, two pictures
+        let keys: Vec<String> = super::icon_sources(&[browser.clone(), site]).into_iter().flatten().map(|(k, _)| k).collect();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(keys[0], keys[1]);
+        // an app of its own keeps the plain key
+        let keys: Vec<String> = super::icon_sources(&[browser]).into_iter().flatten().map(|(k, _)| k).collect();
+        assert_eq!(keys, vec![format!("app:{firefox}")]);
+    }
 
     #[test]
     fn task_button_title_shows_window_title_and_app_name() {
