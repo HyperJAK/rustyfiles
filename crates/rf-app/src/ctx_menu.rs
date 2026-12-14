@@ -512,6 +512,14 @@ impl FolderView {
                     cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
                 })));
             }
+            // a share on a server's page (\\nas\media) maps to a drive letter from here, as in File Explorer (issue 1666: the
+            // address had to be typed again in Windows' dialog every time)
+            if let Some(share) = rf_win::network::share_root(&items[0]).filter(|_| single_dir) {
+                v.push(Item::action(t!("Ağ sürücüsüne bağlan…"), icon(L::Network), move |w, _| {
+                    let (owner, share) = (crate::look::window::hwnd_of(w), share.clone());
+                    std::thread::spawn(move || rf_win::network::map_share_dialog(owner, &share));
+                }));
+            }
         }
         if has_files {
             let icon = icon(L::LayoutGrid);
