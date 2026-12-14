@@ -939,7 +939,7 @@ pub fn set_side_squeeze(mon: MonId, sq: &Squeeze, cx: &mut App) {
         return;
     }
     dock.side_drop = drop;
-    let jobs: Vec<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Vec<hit::Part>)> = dock
+    let jobs: Vec<(isize, Rc<RefCell<IslandGlass>>, [f32; 4], Vec<hit::Part>, bool, bool)> = dock
         .placed
         .iter()
         .filter(|p| p.kind != Kind::Middle)
