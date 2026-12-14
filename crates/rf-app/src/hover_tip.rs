@@ -482,7 +482,7 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
         return;
     };
     let rows = match data.path.as_ref() {
-        Some(p) => crate::preview::item_property_rows(p, &data.entry, data.folder_size.clone(), &data.media),
+        Some(p) => crate::preview::hover_card_rows(p, &data.entry, data.folder_size.clone(), &data.media),
         None => Vec::new(),
     };
     let size_logical = estimate_card_size(data.entry.shown(), &rows, data.git.is_some());

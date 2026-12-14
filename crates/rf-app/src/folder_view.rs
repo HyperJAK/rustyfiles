@@ -258,7 +258,7 @@ pub(crate) fn item_tip_card(
             .child(div().flex_1().min_w_0().text_color(p.text_secondary).child(value))
     };
     let mut table = v_flex().gap(px(4.)).text_xs().line_height(px(16.));
-    for (label, value) in crate::preview::item_property_rows(path, entry, folder_size, media) {
+    for (label, value) in crate::preview::hover_card_rows(path, entry, folder_size, media) {
         table = table.child(line(label.into(), div().child(value).into_any_element()));
     }
     if let Some(state) = git {
@@ -1704,12 +1704,22 @@ impl FolderView {
             let s = cx.global::<crate::settings::Settings>();
             (s.default_row_size, s.default_grid_size)
         };
+        // (and the folder order: issue 1536)
+        let mut default_order = {
+            let s = cx.global::<crate::settings::Settings>();
+            (s.folders_first, !s.folders_first && s.files_first)
+        };
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
             let s = cx.global::<crate::settings::Settings>();
             let sizes = (s.default_row_size, s.default_grid_size);
+            let order = (s.folders_first, !s.folders_first && s.files_first);
             let before = std::mem::replace(&mut default_sizes, sizes);
             if sizes != before {
                 this.default_sizes_changed(before, sizes, cx);
+            }
+            let before = std::mem::replace(&mut default_order, order);
+            if order != before {
+                this.default_order_changed(before, order, cx);
             }
             let s = cx.global::<crate::settings::Settings>();
             let (hidden, system, dot) = (s.show_hidden, s.show_system_files, !s.show_dot_files);
@@ -2446,7 +2456,10 @@ impl FolderView {
         // (a place that is no folder, a tag or search results, is the current column alone: it was an empty view, issue 255)
         let cur = self.current_dir();
         // The ancestor columns, each highlighting the child on the current path.
-        let dirs = cur.as_deref().map(|c| column_ancestors(c, self.col_root.as_deref())).unwrap_or_default();
+        // (the opened folder as the first column, as in Finder, when Settings asks: issue 1862 "half the window is spent on folders
+        // I didn't ask for")
+        let parents = if cx.global::<crate::settings::Settings>().columns_start_at_folder { 0 } else { 2 };
+        let dirs = cur.as_deref().map(|c| column_ancestors(c, self.col_root.as_deref(), parents)).unwrap_or_default();
         let ancestors: Vec<(PathBuf, String)> = dirs
             .iter()
             .enumerate()
@@ -4369,6 +4382,35 @@ impl FolderView {
         self.grid_size = grid;
     }
 
+    /// Settings › "Folders first" / "Files first" changed: the remembered layouts that kept the old order take the new one, and
+    /// so does this list when it showed the old order (issue 1536: "Dir first always" after the switch was turned off).
+    fn default_order_changed(&mut self, before: (bool, bool), now: (bool, bool), cx: &mut Context<Self>) {
+        if (self.sort.dirs_first, self.sort.files_first) != before {
+            return;
+        }
+        // (a folder with a layout of its own shows the order kept there: the switch rewrote it, "Make this the default" did not)
+        let key = if cx.global::<crate::settings::Settings>().sync_layout {
+            Some(PathBuf::from(SHARED_LAYOUT))
+        } else {
+            own_layout_key(self.location())
+        };
+        let now = key.and_then(|k| crate::layouts::get(&k, cx)).map_or(now, |l| (l.dirs_first, l.files_first));
+        if now == before {
+            return;
+        }
+        let spec = SortSpec { dirs_first: now.0, files_first: now.1, ..self.sort };
+        if self.props_sort_spec_changed(spec, cx) {
+            return;
+        }
+        self.sort = spec;
+        self.sorted_cache = None;
+        self.invalidate_columns();
+        self.sortx_ensure(cx);
+        if !self.sortx_must_wait() {
+            self.rebuild_visible();
+        }
+    }
+
     /// Per-folder memory: the user changed the view, sort or grouping of this folder.
     fn remember_layout(&mut self, cx: &mut Context<Self>) {
         self.adaptive_pending = false;
@@ -4577,6 +4619,13 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
         }
 }
 
+/// Adaptive layout's rule: at least four files of which half or more are pictures and videos, or files that are all pictures and
+/// videos however few (issue 1508: a folder of two or three photos stayed a list, under the four-file minimum meant for mixed
+/// folders).
+fn adaptive_wants_grid(files: usize, media: usize) -> bool {
+    (files >= 4 && media * 2 >= files) || (files > 0 && media == files)
+}
+
 fn known_kind(p: &std::path::Path) -> Option<KnownKind> {
     use rf_win::known::KnownFolder;
     static PATHS: std::sync::OnceLock<Vec<(std::path::PathBuf, KnownKind)>> = std::sync::OnceLock::new();
@@ -4609,7 +4658,7 @@ impl FolderView {
             .iter()
             .filter(|e| matches!(icons::category(e), icons::Category::Image | icons::Category::Video))
             .count();
-        if files.len() >= 4 && media * 2 >= files.len() {
+        if adaptive_wants_grid(files.len(), media) {
             self.view_mode = ViewMode::Grid;
             self.grid_style = GridStyle::Tiles;
         }
@@ -5022,14 +5071,14 @@ impl FolderView {
             )),
             GridStyle::Cards => px(CARD_ROW_H),
             // (Settings › Compact spacing: lower lines, as Details' rows are; it did not touch the List, a Discord report)
-            GridStyle::List => px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW }),
+            GridStyle::List => px(list_row_h(crate::settings::compact_items(), crate::settings::list_icon_px(), crate::settings::list_row_extra())),
         }
     }
     fn grid_thumb_px(&self) -> u32 {
         match self.grid_style {
             GridStyle::Tiles => GRID_SIZES[self.grid_size as usize].2,
             GridStyle::Cards => 96,
-            GridStyle::List => 32,
+            GridStyle::List => (crate::settings::list_icon_px() as u32).max(32),
             // (a picture's own thumbnail is asked for at its row's size, `photo_cell`; this is for the tiles of the others)
             GridStyle::Photos => GRID_SIZES[0].2,
         }
@@ -5236,9 +5285,9 @@ impl FolderView {
             p: Palette::for_window(window),
             tile_w: px(LIST_COL_MIN),
             row_h,
-            thumb_px: picture_px(self.grid_thumb_px(), px(20.), window.scale_factor()),
+            thumb_px: picture_px(self.grid_thumb_px(), px(crate::settings::list_icon_px()), window.scale_factor()),
             style: GridStyle::List,
-            visual_px: px(20.),
+            visual_px: px(crate::settings::list_icon_px()),
             ext,
             renamed: self.renamed.clone(),
             hover: Palette::for_window(window).hover,
@@ -5545,7 +5594,7 @@ impl FolderView {
         let visual_px = match style {
             GridStyle::Tiles | GridStyle::Photos => px(thumb_px as f32 * TILE_VISUAL),
             GridStyle::Cards => px(60.),
-            GridStyle::List => px(20.),
+            GridStyle::List => px(crate::settings::list_icon_px()),
         };
         // the picture is asked for at the screen's pixels: at 150 % and more the tile shows more pixels than the size step's own,
         // and a folder (Windows' own picture of it) came out blurred (issue 253)
@@ -5976,7 +6025,7 @@ impl FolderView {
                         .min_w_0()
                         .gap(px(CARD_LINE_GAP))
                         // (with Explorer's measures the name is in the list's 12 px and not heavier, as Explorer's Content and Tiles views write it)
-                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
                         .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().line_height(px(CARD_FACT_LINE)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                 )
                 .children(mark),
@@ -10454,10 +10503,14 @@ impl FolderView {
                             // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
                             // list only; the file and Windows' own recent items are left alone.
                             // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
-                            let extra = vec![
+                            let mut extra = vec![
                                 rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
                                 rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
                             ];
+                            // a recent folder can be pinned to the sidebar and Home's Quick access, as from the list (issue 1473)
+                            if is_dir {
+                                extra.insert(0, rf_win::ctxmenu::ExtraItem { id: 3, label: t!("Kenar çubuğuna sabitle").to_string(), enabled: true });
+                            }
                             let remove_path = path.clone();
                             let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
                             rf_win::sta::run(move |owner| {
@@ -10479,7 +10532,12 @@ impl FolderView {
                             });
                             cx.spawn(async move |this, cx| {
                                 let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                // (Windows' own "Pin to Quick access" pins only when Explorer asks, so from here it did nothing
+                                // that showed, issue 1473: it pins the folder in rustyfiles' Quick access, as our own item does)
+                                let pin_verb = matches!(&outcome, rf_win::ctxmenu::MenuOutcome::Invoked(v) if v.eq_ignore_ascii_case("pintohome"));
+                                if is_dir && (outcome == rf_win::ctxmenu::MenuOutcome::Custom(3) || pin_verb) {
+                                    let _ = this.update(cx, |v, cx| v.pin(remove_path.clone(), cx));
+                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
                                     let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
                                 } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
                                     let at = crate::places::now_ms_pub();
@@ -11158,11 +11216,11 @@ const COL_ANCESTORS_MOST: usize = 6;
 /// the columns were last drawn) stays while the list's folder is that folder or lies under it, so a click in any column leaves
 /// every column where it is and only the ones to its right change, as in Finder. With always two folders above the list's, a
 /// click in a column moved all of them over (issue 319). Anywhere else, and more than `COL_ANCESTORS_MOST` folders under the
-/// root, the two folders above the list's.
-fn column_ancestors(cur: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+/// root, the two folders above the list's (`parents`: none with Settings › "Column view starts at the opened folder", issue 1862).
+fn column_ancestors(cur: &Path, root: Option<&Path>, parents: usize) -> Vec<PathBuf> {
     // (the parent first)
     let chain: Vec<&Path> = cur.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()).collect();
-    let usual = chain.len().min(2);
+    let usual = chain.len().min(parents);
     let keep = match root {
         Some(r) if r == cur => 0,
         Some(r) => chain.iter().position(|p| *p == r).filter(|&i| i < COL_ANCESTORS_MOST).map_or(usual, |i| i + 1),
@@ -11231,7 +11289,7 @@ fn static_column(
                             .when(is_dir && single_click != crate::settings::ClickPref::Never, |d| d.cursor_pointer())
                             // (with Explorer's measures the other columns write as the current one does: 12 px, the folder on the path not
                             // heavier)
-                            .map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm() })
+                            .map(|d| if crate::settings::explorer_metrics() { d.text_size(crate::settings::explorer_text_px()) } else { d.text_sm() })
                             .when(on, |d| d.bg(hover))
                             .when(on && !crate::settings::explorer_metrics(), |d| d.font_weight(FontWeight::MEDIUM))
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))
@@ -11331,7 +11389,8 @@ const LIST_MEASURE_MOST: usize = 4000;
 /// What a List cell adds to its name: with "Show checkboxes when selecting items" on, the checkbox (16) and its gap (8) stand ahead
 /// of the icon, so a width measured without them cut every name by about three letters (issue 797).
 fn list_chrome(cx: &App) -> f32 {
-    LIST_CELL_CHROME + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
+    // (and a larger icon, issue 1685)
+    LIST_CELL_CHROME + (crate::settings::list_icon_px() - 20.) + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
 }
 /// The List's item widths at the Size slider's stops (the second, 240, is the width it always had); the stop after the last is "as
 /// wide as the longest name" (issue 797).
@@ -11437,6 +11496,13 @@ const COMPACT_TILE_SAVE: f32 = 12.;
 /// A line of the List layout, and the same with compact spacing (8 px less, as a Details row of the middle size).
 const LIST_ROW: f32 = 32.;
 const LIST_ROW_COMPACT: f32 = 26.;
+
+/// The height of a row of the List: its usual height (or the compact one), more by as much as a larger icon is (Settings › "List:
+/// icon size") and by the extra space between the rows (Settings › "List: row spacing"). Issue 1685: "Can list mode add options to
+/// adjust icon size and row spacing?"
+fn list_row_h(compact: bool, icon: f32, extra: f32) -> f32 {
+    (if compact { LIST_ROW_COMPACT } else { LIST_ROW }) + (icon - 20.).max(0.) + extra
+}
 const DEFAULT_ROW_SIZE: u8 = 1;
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
@@ -11662,7 +11728,10 @@ impl Render for FolderView {
                 let rv = self.bin_view(cx);
                 self.wrap_nav_anim(div().size_full().child(rv).into_any_element(), true)
             }
-            _ => self.render_details(&p, window, cx),
+            _ => {
+                let list = self.render_details(&p, window, cx);
+                list_picture(list, cx)
+            }
         };
         div()
             .id("folder-view")
@@ -12416,13 +12485,37 @@ mod marquee_tests {
 }
 
 #[cfg(test)]
+mod list_row_tests {
+    #[test]
+    fn the_list_rows_grow_with_the_icon_and_the_spacing_and_are_as_before_without_them() {
+        use super::{LIST_ROW, LIST_ROW_COMPACT, list_row_h};
+        assert_eq!(list_row_h(false, 20., 0.), LIST_ROW);
+        assert_eq!(list_row_h(true, 20., 0.), LIST_ROW_COMPACT);
+        assert_eq!(list_row_h(false, 32., 0.), LIST_ROW + 12.);
+        assert_eq!(list_row_h(false, 20., 8.), LIST_ROW + 8.);
+    }
+}
+
+#[cfg(test)]
+mod adaptive_tests {
+    #[test]
+    fn a_few_photos_alone_make_a_grid_and_a_few_in_a_mix_do_not() {
+        use super::adaptive_wants_grid as grid;
+        assert!(grid(2, 2) && grid(3, 3), "only pictures, however few");
+        assert!(!grid(3, 2), "a few files, not all pictures");
+        assert!(grid(4, 2) && !grid(5, 2), "mixed folders as before");
+        assert!(!grid(0, 0), "no files");
+    }
+}
+
+#[cfg(test)]
 mod column_tests {
     use std::path::{Path, PathBuf};
 
     use super::column_ancestors;
 
     fn dirs(cur: &str, root: Option<&str>) -> Vec<PathBuf> {
-        column_ancestors(Path::new(cur), root.map(Path::new))
+        column_ancestors(Path::new(cur), root.map(Path::new), 2)
     }
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -12471,6 +12564,14 @@ mod column_tests {
         assert_eq!(dirs("C:/a", None), paths(&["C:/"]));
         assert_eq!(dirs("C:/", None), paths(&[]));
         assert_eq!(dirs("C:/a/b/c/d", Some("D:/x")), paths(&["C:/a/b", "C:/a/b/c"]), "another place");
+    }
+
+    #[test]
+    fn starting_at_the_opened_folder_shows_no_parents_and_keeps_it_leftmost() {
+        let from = |cur: &str, root: Option<&str>| super::column_ancestors(Path::new(cur), root.map(Path::new), 0);
+        assert_eq!(from("C:/a/b/c", None), paths(&[]), "opened: the folder is the first column");
+        assert_eq!(from("C:/a/b/c/d", Some("C:/a/b/c")), paths(&["C:/a/b/c"]), "a click in it adds a column on the right");
+        assert_eq!(from("C:/a/b", Some("C:/a/b/c")), paths(&[]), "up past it starts again at the folder");
     }
 
     #[test]
@@ -12800,6 +12901,25 @@ impl FolderView {
         cx.notify();
     }
 
+    /// The shown items whose names start with the same letter as a selected one's (issue 2034, as PeaZip's "starting with the same
+    /// character"); letters in either case are the same.
+    pub(crate) fn select_same_first_letter(&mut self, cx: &mut Context<Self>) {
+        let firsts: HashSet<Option<String>> = self.selected.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| first_letter_key(&e.name)).collect();
+        if firsts.is_empty() {
+            return;
+        }
+        self.selected = self.visible.iter().copied().filter(|&i| self.entries.get(i as usize).is_some_and(|e| firsts.contains(&first_letter_key(&e.name)))).collect();
+        self.focus_walk = false;
+        cx.notify();
+    }
+
+    /// Every shown file (`dirs` false) or every shown folder (`dirs` true), and nothing else (issue 2034).
+    pub(crate) fn select_kind(&mut self, dirs: bool, cx: &mut Context<Self>) {
+        self.selected = self.visible.iter().copied().filter(|&i| self.entries.get(i as usize).is_some_and(|e| e.is_dir() == dirs)).collect();
+        self.focus_walk = false;
+        cx.notify();
+    }
+
     /// The shown items that were not selected become the selection.
     pub(crate) fn invert_selected_items(&mut self, cx: &mut Context<Self>) {
         let next: HashSet<u32> = self.visible.iter().copied().filter(|i| !self.selected.contains(i)).collect();
@@ -12816,6 +12936,40 @@ fn same_type_key(name: &str, is_dir: bool) -> Option<String> {
         return None;
     }
     Some(std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default())
+}
+
+/// The file list with the background picture under it, when Settings puts the picture there (issue 1307: "an optional static image
+/// behind the file list, rather than behind the entire window"); kept to its proportions in a box smaller than the list, at the
+/// bottom right or in the middle. Otherwise the list as it is.
+fn list_picture(list: AnyElement, cx: &App) -> AnyElement {
+    let s = cx.global::<crate::settings::Settings>();
+    let (Some(path), place) = (s.background_image.clone(), s.background_place) else {
+        return list;
+    };
+    let picture = img(path).absolute().object_fit(ObjectFit::Contain).opacity(s.background_opacity.clamp(0.05, 0.6));
+    let picture = match place {
+        1 => picture.right(px(16.)).bottom(px(16.)).w(relative(0.4)).h(relative(0.45)),
+        2 => picture.left(relative(0.25)).top(relative(0.25)).w(relative(0.5)).h(relative(0.5)),
+        _ => return list,
+    };
+    div().relative().size_full().child(picture).child(div().absolute().inset_0().child(list)).into_any_element()
+}
+
+/// What counts as "the same first letter" for [`FolderView::select_same_first_letter`]: the name's first character in lower case.
+fn first_letter_key(name: &str) -> Option<String> {
+    name.chars().next().map(|c| c.to_lowercase().collect())
+}
+
+#[cfg(test)]
+mod first_letter_tests {
+    #[test]
+    fn the_first_letter_in_either_case_is_the_same() {
+        use super::first_letter_key as k;
+        assert_eq!(k("Apple.txt"), k("avocado"));
+        assert_ne!(k("apple"), k("banana"));
+        assert_eq!(k("İstanbul"), k("i̇zmir"), "a letter whose lower case is two characters");
+        assert_eq!(k(""), None);
+    }
 }
 
 #[cfg(test)]

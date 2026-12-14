@@ -1503,6 +1503,10 @@ fn select_items(me: &Me, has_selection: bool, compared: bool, cx: &App) -> Vec<I
         Item::action(t!("Seçimi tersine çevir"), icon(L::ArrowLeftRight), act(me, |v, _, cx| v.invert_selected_items(cx))),
         // (discussion 906)
         Item::action(t!("Aynı türdekileri seç"), icon(L::Files), act(me, |v, _, cx| v.select_same_type(cx))).enabled(has_selection),
+        // (issue 2034, as PeaZip's selection menu)
+        Item::action(t!("Aynı harfle başlayanları seç"), icon(L::CaseSensitive), act(me, |v, _, cx| v.select_same_first_letter(cx))).enabled(has_selection),
+        Item::action(t!("Yalnızca dosyaları seç"), icon(L::File), act(me, |v, _, cx| v.select_kind(false, cx))),
+        Item::action(t!("Yalnızca klasörleri seç"), icon(L::Folder), act(me, |v, _, cx| v.select_kind(true, cx))),
     ];
     if compared {
         v.push(Item::action(t!("Farklı olanları seç"), icon(L::ListChecks), act(me, |v, _, cx| v.select_compare_differences(cx))));

@@ -2076,6 +2076,22 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Yeni sekmede açılan klasöre her zaman geç"), Some(t!("Bu ayar listeden veya kenar çubuğundan yeni sekmede açılan klasörler içindir. Ctrl+T veya artı düğmesi veya sekme menüsüyle açılan sekme her zaman öne gelir.")), sw("focus-tab", p, s.focus_new_tab, |s, v| s.focus_new_tab = v)));
+    // (issue 1825)
+    v.push(card(
+        p,
+        L::SquarePlus,
+        t!("Zaten açık olan klasörün sekmesine geç"),
+        Some(t!("Yeni sekmede açılan bir klasör başka bir sekmede açıksa yeni sekme açılmaz, o sekmeye geçilir")),
+        sw("reuse-open-tab", p, s.reuse_open_tab, |s, v| s.reuse_open_tab = v),
+    ));
+    // (issue 1723)
+    v.push(card(
+        p,
+        L::HardDrive,
+        t!("Ctrl+Shift+harf o sürücüyü açar"),
+        Some(t!("Ctrl+Shift+D, D: sürücüsünü açar. Sürücü varsa aynı tuşlardaki komutun yerine geçer")),
+        sw("drive-shortcuts", p, s.drive_shortcuts, |s, v| s.drive_shortcuts = v),
+    ));
     part_at(v.len(), Sub::ContextMenu);
     v.push(card(
         p,
@@ -3532,6 +3548,24 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.sidebar_text_percent = v as u16,
             ),
         )),
+        // (issue 1888: larger icons for a 4K screen)
+        (ag(AppearanceGroup::Sidebar), card(
+            p,
+            L::PanelLeft,
+            t!("Kenar çubuğunda simge boyutu"),
+            None,
+            dropdown(
+                "sidebar-icon-size",
+                p,
+                s.sidebar_icon_size.min(crate::settings::SIDEBAR_ICON_SIZES.len() as u8 - 1),
+                crate::settings::SIDEBAR_ICON_SIZES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { format!("{} px ({})", *px as u32, t!("varsayılan")) } else { format!("{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.sidebar_icon_size = v,
+            ),
+        )),
         (ag(AppearanceGroup::Sidebar), card(
             p,
             L::Rows3,
@@ -3715,6 +3749,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // background image
     let img = s.background_image.clone();
     let opacity = s.background_opacity;
+    let place = s.background_place;
     let pp = *p;
     let img_desc = img.as_ref().map(|i| i.display().to_string());
     v.push((ag(AppearanceGroup::Theme), expander(
@@ -3736,6 +3771,19 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         (opacity * 100.).round() as u32,
                         vec![(10, "%10".into()), (20, "%20".into()), (35, "%35".into()), (50, "%50".into())],
                         |s, v| s.background_opacity = v as f32 / 100.,
+                    ),
+                ),
+                // (issue 1307: a picture in a corner of the file list instead of behind the whole window)
+                sub(
+                    &pp,
+                    t!("Yeri"),
+                    None,
+                    dropdown(
+                        "bg-place",
+                        &pp,
+                        place,
+                        vec![(0, t!("Bütün pencere").into()), (1, t!("Dosya listesinin sağ alt köşesi").into()), (2, t!("Dosya listesinin ortası").into())],
+                        |s, v| s.background_place = v,
                     ),
                 ),
                 sub(&pp, t!("Resmi kaldır"), None, button("bg-clear", &pp, t!("Kaldır"), |_, cx| settings::update(cx, |s| s.background_image = None))),
@@ -3886,6 +3934,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
+    let recent_n = s.sidebar_recent_folders;
     let groups_on = s.sidebar_groups_on;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
@@ -3907,6 +3956,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
                 })),
+                // (issue 1902)
+                sub(&pp, t!("Son klasörler"), Some(t!("Son gidilen klasörler, en yenisi üstte")), dropdown(
+                    "sb-recent",
+                    &pp,
+                    recent_n,
+                    vec![(0, t!("Kapalı").into()), (5, "5".into()), (10, "10".into())],
+                    |s, v| s.sidebar_recent_folders = v,
+                )),
                 sub(&pp, t!("Klasör grupları"), Some(t!("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi")), switch("sb-groups", &pp, groups_on, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_groups_on = !groups_on)
                 })),
@@ -4472,7 +4529,22 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ),
         ),
         card(p, L::ArrowDownWideNarrow, t!("Azalan sırada"), None, sw("sort-desc", p, s.default_sort_desc, |s, v| s.default_sort_desc = v)),
-        card(p, L::FolderUp, t!("Önce klasörler"), None, sw("dirs-first", p, s.folders_first, |s, v| s.folders_first = v)),
+        card(
+            p,
+            L::FolderUp,
+            t!("Önce klasörler"),
+            None,
+            switch("dirs-first", p, s.folders_first, move |_, cx| {
+                // the folders already sorted once (each keeps its order in its layout) follow the switch too (issue 1536)
+                let (dirs, files) = {
+                    let s = cx.global::<Settings>();
+                    (s.folders_first, s.files_first)
+                };
+                let on = !dirs;
+                crate::layouts::replace_folder_order((dirs, !dirs && files), (on, !on && files), cx);
+                settings::update(cx, move |s| s.folders_first = on)
+            }),
+        ),
         card(
             p,
             L::ListTree,
@@ -4495,6 +4567,48 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     (9, t!("Etiket").into()),
                 ],
                 |s, v| s.default_group = crate::folder_view::GroupBy::ALL[v.min(9)].1.into(),
+            ),
+        ),
+        card(
+            p,
+            L::Columns3,
+            t!("Sütun görünümü açılan klasörden başlar"),
+            Some(t!("Üst klasörlerin sütunları solda gösterilmez")),
+            sw("columns-start-at-folder", p, s.columns_start_at_folder, |s, v| s.columns_start_at_folder = v),
+        ),
+        // the List's icons and the space between its rows (issue 1685)
+        card(
+            p,
+            L::List,
+            t!("Liste: simge boyutu"),
+            None,
+            dropdown(
+                "list-icon-size",
+                p,
+                s.list_icon_size.min(crate::settings::LIST_ICON_SIZES.len() as u8 - 1),
+                crate::settings::LIST_ICON_SIZES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { format!("{} px ({})", *px as u32, t!("varsayılan")) } else { format!("{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.list_icon_size = v,
+            ),
+        ),
+        card(
+            p,
+            L::List,
+            t!("Liste: satır aralığı"),
+            None,
+            dropdown(
+                "list-row-spacing",
+                p,
+                s.list_row_spacing.min(crate::settings::LIST_ROW_SPACING.len() as u8 - 1),
+                crate::settings::LIST_ROW_SPACING
+                    .iter()
+                    .enumerate()
+                    .map(|(i, px)| (i as u8, if i == 0 { t!("Yok").to_string() } else { format!("+{} px", *px as u32) }))
+                    .collect(),
+                |s, v| s.list_row_spacing = v,
             ),
         ),
         section(p, t!("Ayrıntılar görünümü")),
