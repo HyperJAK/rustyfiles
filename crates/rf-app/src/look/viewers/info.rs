@@ -43,11 +43,14 @@ impl Viewer for InfoCard {
             300.0
         } else if f.exists && !f.is_dir && (is_pe_ext(&f.path) || has_ext(&f.path, &["cer", "crt", "der", "pem"])) {
             260.0
+        } else if f.is_dir && lists_folders(cx) && !is_drive_root(&f.path) {
+            // (room for the folder's items under the card, issue 1812)
+            520.0
         } else {
             210.0
         };
         let mut p = Prepared::new((520.0, h), super::file_name(&f.path));
-        p.resizable = false;
+        p.resizable = f.is_dir && lists_folders(cx) && !is_drive_root(&f.path);
         p
     }
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
@@ -79,7 +82,21 @@ pub struct InfoView {
     app_icon: Option<Arc<RenderImage>>,
     /// Linux / Android / embedded programs and libraries.
     elf: Option<rf_win::elf::ElfInfo>,
+    /// A folder's own items, when Settings › DirectLook asks for them (issue 1812): folders first, then by name; at most
+    /// `LIST_MOST`, and whether there were more.
+    items: Option<(std::rc::Rc<Vec<Entry>>, bool)>,
+    items_scroll: UniformListScrollHandle,
     cancel: Arc<AtomicBool>,
+}
+
+/// The most items a folder's list in DirectLook holds: a peek, not a second file list (a folder of 100 000 files is read only this
+/// far).
+const LIST_MOST: usize = 2000;
+const ITEM_ROW_H: f32 = 26.;
+
+/// Whether DirectLook lists a folder's items under its card (Settings › DirectLook, off by default: issue 1812).
+fn lists_folders(cx: &App) -> bool {
+    cx.try_global::<crate::look::config::LookSettings>().is_some_and(|s| s.look_folder_items)
 }
 
 impl Drop for InfoView {
@@ -120,7 +137,22 @@ impl InfoView {
             let kind = if m.is_dir() { EntryKind::Dir } else { EntryKind::File };
             Entry::new(&name, kind, m.len(), ms(m.modified()), ms(m.created()), 0)
         });
-        let mut v = Self { path, exists, entry, images, folder: None, drive: None, pe: None, cert: None, app: None, app_icon: None, elf: None, cancel: Default::default() };
+        let mut v = Self {
+            path,
+            exists,
+            entry,
+            images,
+            folder: None,
+            drive: None,
+            pe: None,
+            cert: None,
+            app: None,
+            app_icon: None,
+            elf: None,
+            items: None,
+            items_scroll: UniformListScrollHandle::new(),
+            cancel: Default::default(),
+        };
         if is_dir && is_drive_root(&v.path) {
             let root = v.path.clone();
             let task = cx.background_spawn(async move { rf_win::volume::volume_info(&root).ok() });
@@ -135,6 +167,9 @@ impl InfoView {
             .detach();
         } else if is_dir {
             v.count_folder(cx);
+            if lists_folders(cx) {
+                v.list_items(cx);
+            }
         } else if exists && has_ext(&v.path, &["cer", "crt", "der", "pem"]) {
             let file = v.path.clone();
             let task = cx.background_spawn(async move { rf_win::cert::info(&file) });
@@ -193,6 +228,41 @@ impl InfoView {
     }
 
     /// Klasörün içeriğini arka planda sayar; ara sonuçlar da gösterilir.
+    /// Reads the folder's items on a thread of its own (issue 1812). Hidden and system items follow the file list's own settings.
+    fn list_items(&mut self, cx: &mut Context<Self>) {
+        let dir = self.path.clone();
+        let cancel = self.cancel.clone();
+        let (show_hidden, show_system, show_dots) = cx
+            .try_global::<crate::settings::Settings>()
+            .map_or((false, false, true), |s| (s.show_hidden, s.show_system_files, s.show_dot_files));
+        let task = cx.background_spawn(async move {
+            let mut all: Vec<Entry> = Vec::new();
+            let more = std::cell::Cell::new(false);
+            let _ = rf_win::listing::list_dir(&dir, 256, &|| cancel.load(Ordering::Relaxed) || more.get(), &mut |batch| {
+                for e in batch {
+                    if (!show_hidden && (e.is_hidden() || (!show_dots && e.name.starts_with('.')))) || (!show_system && e.is_system() && e.is_hidden()) {
+                        continue;
+                    }
+                    if all.len() >= LIST_MOST {
+                        more.set(true);
+                        break;
+                    }
+                    all.push(e);
+                }
+            });
+            all.sort_by(|a, b| b.is_dir().cmp(&a.is_dir()).then_with(|| rf_core::sort::natural_cmp(&a.name, &b.name)));
+            (all, more.get())
+        });
+        cx.spawn(async move |this, cx| {
+            let (all, more) = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.items = Some((std::rc::Rc::new(all), more));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn count_folder(&mut self, cx: &mut Context<Self>) {
         self.folder = Some((0, 0, 0, false));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<(u64, u64, u64, bool)>();
@@ -354,8 +424,9 @@ impl Render for InfoView {
                 lines.push(line(&p, t!("Değiştirme"), format::datetime(e.modified_ms)));
             }
         }
-        h_flex()
-            .size_full()
+        let card = h_flex()
+            .when(self.items.is_none(), |d| d.size_full())
+            .when(self.items.is_some(), |d| d.w_full().flex_shrink_0())
             .p_5()
             .gap_5()
             .items_center()
@@ -380,7 +451,62 @@ impl Render for InfoView {
                     .gap_1p5()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(crate::rtl::display_text(&name)))
                     .children(lines),
-            )
+            );
+        let Some((items, more)) = self.items.clone() else { return card.into_any_element() };
+        // the folder's items under its card (issue 1812)
+        let n = items.len();
+        let list = if n == 0 {
+            div().p_5().text_sm().text_color(p.text_secondary).child(t!("Klasör boş")).into_any_element()
+        } else {
+            uniform_list("look-folder-items", n, move |range, _window, _cx| {
+                range
+                    .map(|i| {
+                        let e = &items[i];
+                        let icon = if e.is_dir() { L::Folder } else { crate::icons::icon_for(crate::icons::category(e)) };
+                        h_flex()
+                            .id(i)
+                            .w_full()
+                            .h(px(ITEM_ROW_H))
+                            .px_4()
+                            .gap_2()
+                            .items_center()
+                            .text_sm()
+                            .child(Icon::new(icon).size(px(16.)).text_color(if e.is_dir() { rgb(0xE8B931).into() } else { p.text_secondary }))
+                            .child(div().flex_1().min_w_0().truncate().text_color(p.text).child(crate::rtl::display_text(&e.name)))
+                            .child(div().w(px(90.)).flex_shrink_0().text_right().text_color(p.text_secondary).child(if e.is_dir() {
+                                String::new()
+                            } else {
+                                format::size(e.size)
+                            }))
+                            .child(div().w(px(130.)).flex_shrink_0().text_right().text_xs().text_color(p.text_tertiary).child(if e.modified_ms > 0 {
+                                format::datetime(e.modified_ms)
+                            } else {
+                                String::new()
+                            }))
+                    })
+                    .collect()
+            })
+            .track_scroll(&self.items_scroll)
+            .flex_1()
+            .into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .child(card)
+            .child(div().w_full().h(px(1.)).flex_shrink_0().bg(p.divider))
+            .child(list)
+            .when(more, |d| {
+                d.child(
+                    div()
+                        .px_4()
+                        .py_1p5()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(p.text_tertiary)
+                        .child(format!("{} {}", t!("İlk öğeler gösteriliyor:"), LIST_MOST)),
+                )
+            })
+            .into_any_element()
     }
 }
 

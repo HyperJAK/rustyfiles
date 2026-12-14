@@ -3502,5 +3502,10 @@ pub const EN: &[(&str, &str)] = &[
     // Hiding the preview pane's hash button (issue 784)
     ("Önizlemede hash düğmesini gizle", "Hide the hash button in the preview"),
     ("Karmalar Özellikler'de kalır", "The hashes stay in Properties"),
+    // DirectLook: a folder's items (issue 1812)
+    ("Klasörün içindekileri listele", "List what's inside folders"),
+    ("Bir klasörde Boşluk, kartın altında öğelerini de gösterir", "Space on a folder also lists its items under its card"),
+    ("Klasör boş", "The folder is empty"),
+    ("İlk öğeler gösteriliyor:", "Showing the first items:"),
 ];
 

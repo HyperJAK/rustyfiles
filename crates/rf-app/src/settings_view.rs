@@ -5857,6 +5857,8 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::Pencil, t!("Önizlemede düzenleme"), Some(t!("Yalnız Markdown ve düz metin")), lsw("look-edit", p, l.look_edit_enabled, |s, v| s.look_edit_enabled = v)),
         // (issue 1838: the dark margin around PDF pages)
         card(p, L::FileText, t!("PDF sayfalarını çerçevesiz göster"), Some(t!("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz")), lsw("look-pdf-no-frame", p, l.look_pdf_no_frame, |s, v| s.look_pdf_no_frame = v)),
+        // (issue 1812)
+        card(p, L::Folder, t!("Klasörün içindekileri listele"), Some(t!("Bir klasörde Boşluk, kartın altında öğelerini de gösterir")), lsw("look-folder-items", p, l.look_folder_items, |s, v| s.look_folder_items = v)),
     ]);
     // text font and size
     let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };

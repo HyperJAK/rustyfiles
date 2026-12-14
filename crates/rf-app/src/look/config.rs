@@ -48,6 +48,8 @@ pub struct LookSettings {
     pub look_edit_enabled: bool,
     /// PDF pages fill the window, without the dark margin around them (issue 1838); off by default.
     pub look_pdf_no_frame: bool,
+    /// Space on a folder lists its items under its card (issue 1812); off by default, a big folder's list is a read of the disk.
+    pub look_folder_items: bool,
     pub look_text_detect_format: bool,
     pub look_text_font: String,
     pub look_text_font_size: f32,
@@ -82,6 +84,7 @@ impl Default for LookSettings {
             look_text_wrap: true,
             look_edit_enabled: false,
             look_pdf_no_frame: false,
+            look_folder_items: false,
             look_text_detect_format: true,
             look_text_font: String::new(),
             look_text_font_size: 14.0,
