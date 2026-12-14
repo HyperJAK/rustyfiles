@@ -115,6 +115,13 @@ impl Band {
         self.announced = true;
     }
 
+    /// The screens changed or the PC woke up: a band that was given up on after [`MAX_REASSERT`] tries is tried again, the registration
+    /// is kept. (issue 1389: after a screensaver the second monitor's work area was set again without our band, more than three times
+    /// while the monitors came back, and the dock covered maximised windows there until it was restarted.)
+    pub fn rearm(&mut self) {
+        self.reasserts = 0;
+    }
+
     /// Brings the band in line with `want` (its thickness in device px; `None`: no band). `view`: the primary monitor's rectangle and
     /// its work area now (`None`: they could not be read; nothing is asked then, except giving the band back).
     pub fn apply(&mut self, api: &mut dyn AppBarCalls, want: Option<i32>, view: Option<(Rect, Rect)>) -> Applied {
@@ -368,6 +375,22 @@ mod tests {
         f.honours = true;
         assert!(matches!(go(&mut b, &mut f, Some(BAND)), Applied::Set(_)));
         assert_eq!(f.work.bottom, 1440 - TASKBAR - BAND);
+    }
+
+    #[test]
+    fn a_band_given_up_on_is_tried_again_after_the_screens_changed() {
+        // (issue 1389: the monitors came back from a screensaver and the work area was set without the band more often than the limit)
+        let (mut b, mut f) = (Band::new(), Fake::new());
+        f.honours = false;
+        for _ in 0..=MAX_REASSERT {
+            go(&mut b, &mut f, Some(BAND));
+        }
+        assert_eq!(go(&mut b, &mut f, Some(BAND)), Applied::Unchanged, "given up");
+        f.honours = true;
+        b.rearm();
+        assert!(matches!(go(&mut b, &mut f, Some(BAND)), Applied::Set(_)));
+        assert_eq!(f.work.bottom, 1440 - TASKBAR - BAND);
+        assert_eq!(f.count("new"), 1, "the registration is kept");
     }
 
     #[test]

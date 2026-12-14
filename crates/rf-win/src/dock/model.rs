@@ -429,8 +429,15 @@ fn apps_folder_knows(id: &str) -> bool {
 fn merge_with(pins: &[PinnedApp], groups: Vec<(String, Vec<Task>)>, foreground: isize, has_icon: impl Fn(&Path) -> bool, knows_id: &dyn Fn(&str) -> bool) -> Vec<DockItem> {
     let mut groups: Vec<Option<(String, Vec<Task>)>> = groups.into_iter().filter(|(_, t)| !t.is_empty()).map(Some).collect();
     let mut items = Vec::new();
+    // (issue 1546: two Chrome profiles are two apps of one program, each window group under its profile's own id. A pin takes the
+    // group of its own id first, and a group that is another pin's own id is that pin's: by the program alone the first pin took
+    // whichever profile's windows came first, and the second profile's pin stayed unlit)
+    let own_ids: Vec<&str> = pins.iter().filter_map(|p| p.aumid.as_deref()).collect();
     for pin in pins {
-        let hit = groups.iter().position(|g| g.as_ref().is_some_and(|(k, t)| pin_matches(pin, k, t)));
+        let exact = pin.aumid.as_deref().and_then(|id| groups.iter().position(|g| g.as_ref().is_some_and(|(k, _)| k == id)));
+        let hit = exact.or_else(|| {
+            groups.iter().position(|g| g.as_ref().is_some_and(|(k, t)| (pin.aumid.as_deref() == Some(k.as_str()) || !own_ids.contains(&k.as_str())) && pin_matches(pin, k, t)))
+        });
         let (key, windows, active, running_icon) = match hit {
             Some(i) => {
                 let (k, t) = groups[i].take().unwrap_or_default();
@@ -658,6 +665,19 @@ mod tests {
     fn group(tasks: Vec<Task>) -> (String, Vec<Task>) {
         let k = tasks[0].group();
         (k, tasks)
+    }
+
+    #[test]
+    fn each_profile_pin_of_one_program_takes_its_own_windows() {
+        // (issue 1546: two Chrome profiles, each under its own id; the second profile's windows come first in the list)
+        let exe = r"C:\a\chrome.exe";
+        let pins = [pin("Chrome", Some(exe), Some("Chrome")), pin("Chrome Work", Some(exe), Some("Chrome.Profile1"))];
+        let lit = |items: &[DockItem]| items.iter().filter_map(|i| match i { DockItem::App(a) => Some((a.key.clone(), a.windows.clone())), _ => None }).collect::<Vec<_>>();
+        let both = merge_with(&pins, vec![group(vec![task(2, exe, Some("chrome.profile1"))]), group(vec![task(1, exe, Some("chrome"))])], 0, |_| true, &|_| true);
+        assert_eq!(lit(&both), [("chrome".to_string(), vec![1]), ("chrome.profile1".to_string(), vec![2])]);
+        // the first profile closed: its pin does not take the second profile's windows by the program
+        let one = merge_with(&pins, vec![group(vec![task(2, exe, Some("chrome.profile1"))])], 0, |_| true, &|_| true);
+        assert_eq!(lit(&one), [("chrome".to_string(), vec![]), ("chrome.profile1".to_string(), vec![2])]);
     }
 
     fn pin(name: &str, exe: Option<&str>, id: Option<&str>) -> PinnedApp {

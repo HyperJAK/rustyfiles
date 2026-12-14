@@ -51,8 +51,10 @@ use super::plan;
 use super::right::RightIsland;
 use crate::settings::Settings;
 
-/// How often the islands look at the brightness behind their glass: no faster than four times a second.
-const TONE_EVERY: Duration = Duration::from_millis(250);
+/// How often the islands look at the brightness behind their glass. A look is a lookup of the value the engine keeps, nothing is
+/// measured for it. (issue 2118: at four times a second, up to a quarter of a second passed before the glass started to turn after a
+/// switch from a white page to a black one, and with the 300 ms ease the bar stayed the wrong colour for about half a second)
+const TONE_EVERY: Duration = Duration::from_millis(100);
 
 /// How often a full-screen program on a secondary monitor is looked for (the home dock's is the system watcher's, which looks as often).
 const SECONDARY_FULLSCREEN_EVERY: Duration = Duration::from_millis(500);
@@ -366,6 +368,9 @@ struct Dock {
     /// The bands (device px) told to this monitor's work area lately, newest first (`monitors::remember_band`); empty for the home dock,
     /// whose band is the desktop toolbar's.
     told_bands: Vec<i32>,
+    /// How wide the launchers of a secondary dock's left island are (dock units; 0 without them, [`set_left_room`]): the search field gives
+    /// way to a button with them taken into account (issue 912).
+    left_room: f32,
     /// Auto-hide: the islands are away below the screen's edge ([`autohide_step`]).
     tucked: bool,
     /// Auto-hide: when the pointer was last over the dock (or a panel of it was open).
@@ -486,6 +491,7 @@ impl Host {
         let vertical = self.prefs.position == DockEdge::Right;
         let (left_field, right_with_bell) = plan::secondary_lengths(vertical, Search::Field, self.clock_width, true);
         let (left_button, _) = plan::secondary_lengths(vertical, Search::Button, self.clock_width, true);
+        let (left_field, left_button) = (left_field + dock.left_room, left_button + dock.left_room);
         monitors::content(
             false,
             &Wants {
@@ -650,6 +656,14 @@ pub fn side_unit_on(mon: MonId, cx: &App) -> Option<f32> {
     cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.side_unit)
 }
 
+/// How wide the launchers of a secondary dock's left island are (dock units): what the dock still has room for is worked out with them
+/// (`Host::content_of`). The island itself asks for its width ([`set_width`]).
+pub fn set_left_room(mon: MonId, room: f32, cx: &mut App) {
+    if let Some(dock) = host_mut(cx).and_then(|h| h.dock_mut(mon)) {
+        dock.left_room = room;
+    }
+}
+
 /// What the left island needs to decide whether its weather has room for the condition line: the display's width (the work area) and
 /// the right and the middle islands' widths, all in side-island dock units. From the last layout the host worked out, so no question is
 /// asked of Windows (the left island asks at every frame). `None` before the host has seen a monitor. The weather is the home dock's.
@@ -721,6 +735,11 @@ pub(super) fn middle_islands(cx: &App) -> Vec<(MonId, Entity<MiddleIsland>)> {
 }
 
 /// Whether a full-screen application is in front on the ACTIVE monitor (its islands are hidden): what the panels and the pop-ups ask.
+/// Whether the active monitor's dock is sliding up or away (auto-hide's slide): its islands are not at their places yet.
+pub fn is_sliding(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.active_dock().sliding)
+}
+
 pub fn is_fullscreen(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.active_dock().fullscreen)
 }
@@ -786,6 +805,13 @@ pub fn apps_rule(mon: MonId, cx: &App) -> (monitors::AppsWhere, isize) {
     let Some(h) = cx.try_global::<Host>() else { return (monitors::AppsWhere::Everywhere, 0) };
     let handle = h.dock(mon).and_then(|d| h.area_of(d)).map_or(0, |(m, _)| m.handle);
     monitors::rule_for(h.docks.len(), h.prefs.apps_where.rule_on(mon == MonId::HOME), handle)
+}
+
+/// Whether this monitor's dock shows the pinned apps: every dock does, except the other screens' docks when the pins are on the main
+/// screen's only (issue 1644). A single dock always does.
+pub fn pins_here(mon: MonId, cx: &App) -> bool {
+    let Some(h) = cx.try_global::<Host>() else { return true };
+    mon == MonId::HOME || h.docks.len() <= 1 || h.prefs.apps_where != crate::settings::DockAppsWhere::PinsMain
 }
 
 /// How many docks there are (1: today's single dock).
@@ -1678,6 +1704,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        left_room: 0.0,
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
@@ -2836,6 +2863,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
+        left_room: 0.0,
     };
     let (city, locate) = (prefs.city.clone(), prefs.location);
     if !make_islands(&mut home, &geo, scale, &lines, &city, locate, cx) {
@@ -3042,7 +3070,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     })
     .detach();
 
-    // The brightness behind each glass, four times a second: the engine measures it at its draws and keeps the last value per window;
+    // The brightness behind each glass, ten times a second: the engine measures it at its draws and keeps the last value per window;
     // here an island only looks at it. Nothing is drawn unless an island's foreground has to turn.
     cx.spawn(async move |cx| {
         loop {
@@ -3290,6 +3318,10 @@ mod tests {
         assert_eq!(crate::settings::DockAppsWhere::Main.rule_on(true), rf_win::dock::monitors::AppsWhere::Everywhere);
         assert_eq!(crate::settings::DockAppsWhere::Main.rule_on(false), rf_win::dock::monitors::AppsWhere::WindowMonitor);
         assert_eq!(crate::settings::DockAppsWhere::Window.rule_on(true), rf_win::dock::monitors::AppsWhere::WindowMonitor);
+        // (issue 1644: the main screen's dock too lists only the apps whose windows are on it)
+        assert_eq!(crate::settings::DockAppsWhere::PinsMain.rule_on(true), rf_win::dock::monitors::AppsWhere::WindowMonitor);
+        let back: crate::settings::Settings = toml::from_str("dock_apps_where = \"pinsmain\"\n").unwrap();
+        assert_eq!(back.dock_apps_where, crate::settings::DockAppsWhere::PinsMain);
     }
 
     #[test]

@@ -314,6 +314,16 @@ fn show_now(key: String, started: Instant, cx: &mut App) {
         dismiss(cx);
         return;
     }
+    // (issue 1703: with auto-hide's slide, a pointer that came up onto an icon asked for the preview while the islands were still
+    // coming up from the edge, and it stood on the dock instead of above it: it waits until the dock is up)
+    if host::is_sliding(cx) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            cx.update(|cx| show_now(key, started, cx));
+        })
+        .detach();
+        return;
+    }
     let Some((scale, work, glass)) = popup_win::anchor_basis(cx) else { return };
     let Some((handle, hwnd, made_now)) = ensure_window(&info.glass, cx) else {
         log::warn!("dock: cannot make the hover preview's window");

@@ -95,9 +95,10 @@ impl LeftIsland {
                 && !plan::secondary_logo(shown)
             {
                 let sw = if s == Search::Field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * el.search_factor();
-                return plan::SIDE_PAD + sw + plan::SIDE_PAD;
+                return plan::SIDE_PAD + sw + plan::SIDE_PAD + pins_extra(self.pins_n);
             }
-            return left_width_sized(shown, None, None, el);
+            // (issue 912: the launchers of `dock_pins_left` stand at the end of every monitor's island, not the primary's only)
+            return left_width_sized(shown, None, None, el) + pins_extra(self.pins_n);
         }
         self.base_width(el) + pins_extra(self.pins_n)
     }
@@ -122,9 +123,9 @@ impl LeftIsland {
         cx.notify();
     }
 
-    /// The launchers' boxes (dock units from the glass's top left corner), after the rest of the row.
-    fn pin_boxes(&self, el: crate::settings::SideElements) -> Vec<[f32; 4]> {
-        let x0 = self.base_width(el) - plan::SIDE_PAD + PIN_START_GAP;
+    /// The launchers' boxes (dock units from the glass's top left corner), at the end of a row `len` long.
+    fn pin_boxes(&self, len: f32) -> Vec<[f32; 4]> {
+        let x0 = len - plan::SIDE_PAD - pins_extra(self.pins_n) + PIN_START_GAP;
         let y = (rf_win::dock::layout::SIDE_HEIGHT - PIN) / 2.0;
         (0..self.pins_n).map(|i| [x0 + i as f32 * (PIN + PIN_GAP), y, PIN, PIN]).collect()
     }
@@ -254,10 +255,12 @@ impl LeftIsland {
             c
         } else if self.mon.is_home() {
             let mut c = super::empty::left_controls_sized(Search::Field, el);
-            c.extend(self.pin_boxes(el));
+            c.extend(self.pin_boxes(self.width(cx)));
             c
         } else {
-            super::empty::left_controls_sized(self.search, el)
+            let mut c = super::empty::left_controls_sized(self.search, el);
+            c.extend(self.pin_boxes(self.width(cx)));
+            c
         };
         super::empty::side_is_empty(self.wanted_length(cx), super::host::side_height_on(self.mon, cx), &controls, point)
     }
@@ -284,6 +287,10 @@ impl LeftIsland {
     fn report_width(&mut self, cx: &mut Context<Self>) {
         self.sync_room(cx);
         let wanted = self.wanted_length(cx);
+        if !self.mon.is_home() {
+            // (issue 912: the launchers take room on a secondary dock too, and its search gives way to a button with them counted)
+            super::host::set_left_room(self.mon, pins_extra(self.pins_n), cx);
+        }
         if let Some(w) = width_to_report(self.reported, wanted) {
             // (the host has no dock for this island yet while it is made: a width it did not take is asked for again, issue 2192)
             let taken = super::host::set_width(self.mon, Kind::Left, w, cx);
@@ -407,9 +414,24 @@ fn pointer_probe(me: Entity<LeftIsland>, bounds: Bounds<Pixels>, window: &mut Wi
 pub(super) fn press_start(mon: MonId, cx: &mut App) {
     if own_start(cx) {
         super::panel::toggle_start_on(mon, cx);
+    } else if let Some(line) = start_command(cx) {
+        // (issue 2146: Open-Shell and other Start menus of other makers do not open on the Windows key we send, but they do on
+        // their own command, such as `StartMenu.exe -toggle`)
+        std::thread::spawn(move || {
+            let (program, args) = rf_win::settingscat::split_command(&line);
+            let args = crate::program_launch::split_arguments(&args).unwrap_or_default();
+            if let Err(e) = std::process::Command::new(&program).args(args).spawn() {
+                log::warn!("dock: Start command {program:?} failed: {e}");
+            }
+        });
     } else {
         rf_win::dock::triggers::start_menu();
     }
+}
+
+/// The program the Start button runs in place of the Windows key (the setting "Başlat düğmesinin çalıştıracağı program"; empty: none).
+fn start_command(cx: &App) -> Option<String> {
+    cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_command.trim().to_string()).filter(|c| !c.is_empty())
 }
 
 /// Whether the logo and the search field open our own Start panel (the setting "rustyfiles Başlat menüsünü kullan"; on by default).
@@ -644,7 +666,7 @@ impl Render for LeftIsland {
 
         // the pinned apps that are not running, as launchers at the island's right end (issue 137): a click starts the app, a right
         // click opens its menu, as on the middle island
-        let launchers = (self.mon.is_home() && self.pins_n > 0)
+        let launchers = (self.pins_n > 0)
             .then(|| super::host::middle_island_on(self.mon, cx).map(|m| m.read(cx).left_pins(24.0 * k * scale_factor)))
             .flatten()
             .filter(|p| !p.is_empty())
@@ -679,6 +701,11 @@ impl Render for LeftIsland {
                                 }
                                 cx.stop_propagation();
                                 let anchor_x = if super::host::vertical(cx) { (f32::from(window.bounds().origin.y) + f32::from(ev.position.y)) * window.scale_factor() } else { (f32::from(window.bounds().origin.x) + f32::from(ev.position.x)) * window.scale_factor() };
+                                // (the menu is placed on this dock's monitor, as for an icon of the middle island: issue 912)
+                                if !super::host::claim_active(mon, cx) {
+                                    super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
+                                    super::host::force_active(mon, cx);
+                                }
                                 super::app_menu::open(super::app_menu::MenuRequest { app: for_menu.clone(), icon: menu_pic.clone(), anchor_x, glass: glass.clone() }, cx);
                             }),
                     );

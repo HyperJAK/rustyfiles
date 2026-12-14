@@ -3456,5 +3456,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayda ekleniyor", "Staging"),
     ("Kayıttan çıkarılıyor", "Unstaging"),
     ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
+    // round 2, batch A (dock)
+    ("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın.", "While rustyfiles is the Windows shell, the Dock runs whatever this switch says. To turn it off, first turn off \"rustyfiles as the Windows shell\" under General."),
+    ("Başlat düğmesinin çalıştıracağı program", "Program the Start button runs"),
+    ("rustyfiles Başlat menüsü kapalıyken Dock'taki logo Windows tuşu yerine bu komutu çalıştırır; örneğin Open-Shell için StartMenu.exe -toggle. Boşken Windows tuşu gönderilir.", "While the rustyfiles Start menu is off, the Dock's logo runs this command instead of sending the Windows key, for example StartMenu.exe -toggle for Open-Shell. Empty sends the Windows key."),
+    ("Sabitlenenler yalnızca ana ekranda, uygulamalar pencerenin olduğu ekranda", "Pins on the main screen only, apps where their window is"),
 ];
 

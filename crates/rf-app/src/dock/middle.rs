@@ -385,14 +385,17 @@ impl MiddleIsland {
         self.last_foreground = foreground;
         // (the task list comes in Z order; the island's order must not follow the clicks)
         let groups = model::keep_order(&mut self.seen_order, groups);
-        let mut items = model::merge(&self.pins, groups, foreground);
+        // (issue 1644: with the pins on the main screen's dock only, another screen's dock lists just its own running apps)
+        let pins: &[_] = if host::pins_here(self.mon, cx) { &self.pins } else { &[] };
+        let mut items = model::merge(pins, groups, foreground);
         // what the user left out of the island or wants a line in (Settings › Dock)
         if let Some(s) = cx.try_global::<Settings>() {
             let hidden = model::HiddenPlaces { recycle_bin: s.dock_hide_recycle_bin, downloads: s.dock_hide_downloads };
             items = model::shape(items, hidden, &s.dock_ignored_apps, s.dock_running_divider, s.dock_show_task_manager);
         }
-        // the pinned apps that are not running go to the left island when the setting says so (the home dock's only)
-        let left = if self.mon.is_home() && cx.try_global::<Settings>().is_some_and(|s| s.dock_pins_left) { take_idle_pins(&mut items) } else { Vec::new() };
+        // the pinned apps that are not running go to the left island when the setting says so, on every monitor's dock (issue 912: it
+        // used to be the home dock's only, so a second monitor kept the default layout)
+        let left = if cx.try_global::<Settings>().is_some_and(|s| s.dock_pins_left) { take_idle_pins(&mut items) } else { Vec::new() };
         model::drop_lone_separator(&mut items);
         self.set_left_pins(left, cx);
         let wanting = wanting_attention(&items);

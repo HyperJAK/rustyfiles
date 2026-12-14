@@ -445,7 +445,7 @@ pub fn start_early(s: &Settings) -> bool {
 }
 
 /// Whether the Winlogon Shell value names this installation's guard (rustyfiles as the Windows shell).
-fn shell_switch_on() -> bool {
+pub(crate) fn shell_switch_on() -> bool {
     std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)).is_some_and(|g| rf_win::shell_switch::is_on(&g))
 }
 

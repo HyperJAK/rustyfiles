@@ -365,6 +365,10 @@ pub enum DockAppsWhere {
     /// The main screen's dock shows every running app, the other screens' docks only the apps whose windows are on them (pins on
     /// every dock), as Windows' taskbar can do (issue 907).
     Main,
+    /// The pins are on the main screen's dock only; every dock shows the running apps whose windows are on its own screen (issue 1644:
+    /// the pins were on every dock, so a second screen's dock was crowded with apps it did not run).
+    #[serde(rename = "pinsmain")]
+    PinsMain,
 }
 
 impl DockAppsWhere {
@@ -373,7 +377,7 @@ impl DockAppsWhere {
         match self {
             DockAppsWhere::All => rf_win::dock::monitors::AppsWhere::Everywhere,
             DockAppsWhere::Main if home => rf_win::dock::monitors::AppsWhere::Everywhere,
-            DockAppsWhere::Window | DockAppsWhere::Main => rf_win::dock::monitors::AppsWhere::WindowMonitor,
+            DockAppsWhere::Window | DockAppsWhere::Main | DockAppsWhere::PinsMain => rf_win::dock::monitors::AppsWhere::WindowMonitor,
         }
     }
 
@@ -1849,6 +1853,9 @@ pub struct Settings {
     pub dock_own_start: bool,
     /// Optional path to a custom Start button image (PNG, SVG, ICO, JPG, WebP, BMP, GIF). Empty uses the built-in 4-square logo.
     pub dock_start_icon: String,
+    /// A program the dock's Start button runs instead of sending the Windows key, when our own Start panel is off (empty: off), for
+    /// a Start menu of another maker such as Open-Shell's `StartMenu.exe -toggle` (issue 2146: such menus ignore the key we send).
+    pub dock_start_command: String,
     /// The dock's network and volume symbols open our own control centre (on). Off: the old behaviour, they send Win+A (Windows' quick
     /// settings).
     pub dock_own_control_centre: bool,
@@ -2497,6 +2504,7 @@ impl Default for Settings {
             dock_weather_location: false,
             dock_own_start: true,
             dock_start_icon: String::new(),
+            dock_start_command: String::new(),
             dock_own_control_centre: true,
             dock_volume_preview_sound: false,
             dock_volume_mixer: false,

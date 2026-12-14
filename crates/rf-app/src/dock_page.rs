@@ -648,6 +648,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::StartIcon(|s| s.dock_start_icon.as_str(), |s, v| s.dock_start_icon = v),
         ),
         e(
+            "dock-start-command",
+            "dock_start_command",
+            Left,
+            dock,
+            L::Terminal,
+            t!("Başlat düğmesinin çalıştıracağı program"),
+            Some(t!("rustyfiles Başlat menüsü kapalıyken Dock'taki logo Windows tuşu yerine bu komutu çalıştırır; örneğin Open-Shell için StartMenu.exe -toggle. Boşken Windows tuşu gönderilir.")),
+            Control::Apps(|s| s.dock_start_command.as_str(), |s, v| s.dock_start_command = v),
+        ),
+        e(
             "dock-start-main-only",
             "dock_start_main_only",
             Left,
@@ -1126,6 +1136,11 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyE
                     }),
             )
             .when(open, |d| d.child(note_line(p, parts::keyboard_warning(), false)).child(note_line(p, parts::taskbar_warning(), false)))
+            // (issue 1116: switched off while rustyfiles is the Windows shell, the Dock came back at the next sign-in, since the shell's
+            // host runs it whatever the file says (`parts::hold_on_as_shell`, issue 1085), and the page said it was off)
+            .when(!s.dock_enabled && !crate::background::side_process() && crate::dock::control::shell_switch_on(), |d| {
+                d.child(note_line(p, t!("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın."), true))
+            })
             .children(faults.into_iter().map(|line| note_line(p, line, true)))
         })
         .into_any_element()
@@ -1159,7 +1174,7 @@ fn note_line(p: &Palette, text: impl Into<SharedString>, warning: bool) -> Div {
 }
 
 fn apps_where_choices() -> Vec<(DockAppsWhere, String)> {
-    vec![(DockAppsWhere::All, t!("Her ekranda hepsi").into()), (DockAppsWhere::Window, t!("Pencerenin olduğu ekranda").into()), (DockAppsWhere::Main, t!("Ana ekranda hepsi, diğerlerinde pencereninki").into())]
+    vec![(DockAppsWhere::All, t!("Her ekranda hepsi").into()), (DockAppsWhere::Window, t!("Pencerenin olduğu ekranda").into()), (DockAppsWhere::Main, t!("Ana ekranda hepsi, diğerlerinde pencereninki").into()), (DockAppsWhere::PinsMain, t!("Sabitlenenler yalnızca ana ekranda, uygulamalar pencerenin olduğu ekranda").into())]
 }
 
 fn search_choices() -> Vec<(crate::settings::DockSearch, String)> {
@@ -1291,8 +1306,12 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
         ),
         // (the window is titled with the row's own title, which holds the example: the list needs no text of its own)
         Control::Apps(get, set) => {
-            // (two rows use this control: each has a clear button and an example of its own)
-            let (clear_id, example) = if e.id == "dock-fullscreen-ignored-apps" { ("dock-fullscreen-ignored-apps-clear", "FL64.exe, Lightshot.exe") } else { ("dock-ignored-apps-clear", "chrome.exe, Spotify") };
+            // (three rows use this control: each has a clear button and an example of its own)
+            let (clear_id, example) = match e.id {
+                "dock-fullscreen-ignored-apps" => ("dock-fullscreen-ignored-apps-clear", "FL64.exe, Lightshot.exe"),
+                "dock-start-command" => ("dock-start-command-clear", "\"C:\\Program Files\\Open-Shell\\StartMenu.exe\" -toggle"),
+                _ => ("dock-ignored-apps-clear", "chrome.exe, Spotify"),
+            };
             text_editor(e.id, p, get(s), set, clear_id, e.title, None, example.to_string())
         }
         Control::Calendar(get, set) => text_editor(
@@ -1532,7 +1551,7 @@ mod tests {
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
         assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_start_grow"]);
-        assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
+        assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_command", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
         assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_peek", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_volume_mixer", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds", "dock_language_hint"]);
     }

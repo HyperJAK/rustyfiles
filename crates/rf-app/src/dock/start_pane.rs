@@ -68,7 +68,7 @@ fn read(entry: &Entry) -> Read {
             let exe = program.clone().filter(|p| is_program(p));
             let info = exe.as_deref().and_then(rf_win::pe::info);
             // (the app is named by the panel already: `pinned` keeps that name)
-            let jump_app = JumpApp { key: id.to_lowercase(), name: name.clone(), pinned: true, aumid: Some(id.clone()), exe };
+            let jump_app = JumpApp { key: id.to_lowercase(), name: name.clone(), pinned: true, aumid: Some(id.clone()), exe, link: None };
             let jump = jump_source::sections(&jump_app);
             Read {
                 program,
