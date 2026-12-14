@@ -3488,5 +3488,13 @@ pub const EN: &[(&str, &str)] = &[
     // DirectLook: PDF pages without the dark frame (issue 1838)
     ("PDF sayfalarını çerçevesiz göster", "Show PDF pages without the frame"),
     ("Sayfalar pencereyi doldurur, çevrelerinde koyu kenar kalmaz", "The pages fill the window, with no dark margin around them"),
+    // Editing text in the preview pane (issue 2205)
+    ("Önizlemede metni düzenle", "Edit text in the preview"),
+    ("Markdown ve düz metin dosyaları önizleme panelinde düzenlenebilir; varsayılan kapalıdır", "Markdown and plain-text files can be edited in the preview pane"),
+    ("Düzenleniyor", "Editing"),
+    ("Kaydedilmemiş değişiklikler kaybolacak. Yine de çıkılsın mı?", "Unsaved changes will be lost. Leave anyway?"),
+    ("Kaydedilmemiş değişiklikler kaybolacak. Başka dosyaya geçilsin mi?", "Unsaved changes will be lost. Switch to another file?"),
+    ("Dosya değişti", "File changed on disk"),
+    ("Bu dosya siz düzenlerken diskte değişti. Kaydederseniz diskteki hâliyle üzerine yazılmış olur. Yine de kaydedilsin mi?", "This file changed on disk while you were editing. Saving overwrites the version on disk. Save anyway?"),
 ];
 
