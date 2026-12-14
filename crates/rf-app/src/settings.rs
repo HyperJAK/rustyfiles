@@ -1143,6 +1143,10 @@ pub struct Settings {
     /// Drive"), by its key in `places::DRIVE_PLACE_ICONS`; a folder not named here has the folder's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drive_place_icons: Vec<(std::path::PathBuf, String)>,
+    /// The order the user dragged the sidebar's drives into, by their roots (`D:\`); a drive not named here follows them in
+    /// Windows' order. Empty: Windows' order, as before (issue 2779: "drag and drop SSD/HDD").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drive_order: Vec<String>,
     /// Groups of folders in the sidebar under names of the user's own, under the pinned folders, as OneCommander has them
     /// (`crate::sidebar_groups`). Shown while `sidebar_groups_on` is; kept when it is switched off. The pins stay a list of their own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2335,6 +2339,7 @@ impl Default for Settings {
             sidebar_hidden: Vec::new(),
             sidebar_folded: Vec::new(),
             drive_places: Vec::new(),
+            drive_order: Vec::new(),
             sidebar_groups: Vec::new(),
             sidebar_groups_on: false,
             drive_place_icons: Vec::new(),

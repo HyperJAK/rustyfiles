@@ -94,6 +94,62 @@ pub fn drive_name(d: &Drive) -> String {
     }
 }
 
+/// The sidebar's drives in the order the user dragged them into (issue 2779): the ones `order` names first, in its order, then the
+/// others in the order Windows gave (a drive plugged in later goes last). Roots are compared without regard to case.
+pub fn order_drives<T>(drives: &mut [T], root: impl Fn(&T) -> String, order: &[String]) {
+    if order.is_empty() {
+        return;
+    }
+    let rank = |d: &T| {
+        let r = root(d);
+        order.iter().position(|o| o.eq_ignore_ascii_case(&r)).unwrap_or(usize::MAX)
+    };
+    drives.sort_by_key(|d| rank(d));
+}
+
+/// The order after the drive `from` was dropped on the drive `to` (issue 2779): `shown` is the sidebar's drives as drawn. Moving down
+/// puts it after `to`, moving up before it, as the pinned folders do. Drives not drawn now (hidden, unplugged) keep their places at
+/// the end, so that a drive that comes back finds its place again.
+pub fn moved_drive_order(shown: &[String], from: &str, to: &str, old: &[String]) -> Vec<String> {
+    let (Some(a), Some(b)) = (shown.iter().position(|r| r.eq_ignore_ascii_case(from)), shown.iter().position(|r| r.eq_ignore_ascii_case(to))) else {
+        return old.to_vec();
+    };
+    let mut out = shown.to_vec();
+    let moved = out.remove(a);
+    out.insert(b, moved);
+    out.extend(old.iter().filter(|o| !shown.iter().any(|r| r.eq_ignore_ascii_case(o))).cloned());
+    out
+}
+
+#[cfg(test)]
+mod drive_order_tests {
+    use super::{moved_drive_order, order_drives};
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn drives_follow_the_dragged_order_and_new_ones_go_last() {
+        let mut d = v(&["C:\\", "D:\\", "E:\\", "F:\\"]);
+        order_drives(&mut d, |r| r.clone(), &[]);
+        assert_eq!(d, v(&["C:\\", "D:\\", "E:\\", "F:\\"]), "no order: Windows' order");
+        order_drives(&mut d, |r| r.clone(), &v(&["e:\\", "C:\\", "Z:\\"]));
+        assert_eq!(d, v(&["E:\\", "C:\\", "D:\\", "F:\\"]));
+    }
+
+    #[test]
+    fn a_dropped_drive_goes_after_a_lower_one_and_before_a_higher_one() {
+        let shown = v(&["C:\\", "D:\\", "E:\\"]);
+        assert_eq!(moved_drive_order(&shown, "C:\\", "E:\\", &[]), v(&["D:\\", "E:\\", "C:\\"]));
+        assert_eq!(moved_drive_order(&shown, "E:\\", "C:\\", &[]), v(&["E:\\", "C:\\", "D:\\"]));
+        // a drive not drawn now keeps its place in the list, at the end
+        assert_eq!(moved_drive_order(&shown, "D:\\", "C:\\", &v(&["G:\\", "C:\\"])), v(&["D:\\", "C:\\", "E:\\", "G:\\"]));
+        // an unknown drive changes nothing
+        assert_eq!(moved_drive_order(&shown, "X:\\", "C:\\", &v(&["G:\\"])), v(&["G:\\"]));
+    }
+}
+
 /// Freedesktop icon names for a drive, tried in order. Drives are locations, not folders.
 pub fn drive_icon_names(kind: DriveKind) -> &'static [&'static str] {
     match kind {
