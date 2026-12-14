@@ -277,6 +277,7 @@ pub fn place(hwnd: isize, r: Rect) -> bool {
 pub fn publish_overlay_host(hwnd: isize, glass: [f32; 4]) -> bool {
     let h = hwnd_of(hwnd);
     let values = [
+        (w!("RustyFiles.Dock.OverlayHostVersion"), 1isize),
         (w!("RustyFiles.Dock.RightIsland"), 1isize),
         (w!("RustyFiles.Dock.GlassX"), glass[0].round() as isize + 1),
         (w!("RustyFiles.Dock.GlassY"), glass[1].round() as isize + 1),
@@ -299,6 +300,7 @@ pub fn clear_overlay_host(hwnd: isize) {
     let h = hwnd_of(hwnd);
     unsafe {
         for name in [
+            w!("RustyFiles.Dock.OverlayHostVersion"),
             w!("RustyFiles.Dock.RightIsland"),
             w!("RustyFiles.Dock.GlassX"),
             w!("RustyFiles.Dock.GlassY"),
