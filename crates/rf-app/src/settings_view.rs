@@ -3199,6 +3199,12 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         Some(t!("Öndeki pencere değilse ve imleç üstünde durmuyorsa camın son görüntüsü kalır; arkada ne değişirse değişsin hiçbir şey yakalanmaz ya da çizilmez. Pencere öne gelince cam yeniden akar.")),
         sw("hg-freeze", p, s.hg_freeze_behind, |s, v| s.hg_freeze_behind = v),
     ));
+    rows.push(sub(
+        p,
+        t!("Ekranı kaplayan pencerede kenar kırılması olmasın"),
+        Some(t!("Büyütülmüş ya da tam ekran bir pencerenin camı kenarlarında bükülmez, ışık ve gölge çizgisi almaz; kenarlar ekranın kenarında düz kalır.")),
+        sw("hg-flat-max", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     shell(p)
         .child(card_body(p, L::Sparkles, t!("HyperGlass ayarları").into(), Some(t!("Cam görünümünü ayarlayın. Değişiklikler açık tüm pencerelerde hemen görünür.").into()), Some(reset)))
         .child(div().h(px(1.)).bg(p.divider))

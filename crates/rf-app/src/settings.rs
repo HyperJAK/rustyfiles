@@ -1517,6 +1517,10 @@ pub struct Settings {
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
     /// the window until it is in front again or the pointer is over it (`rf_win::glass::set_freeze_when_behind`). Off by default.
     pub hg_freeze_behind: bool,
+    /// A maximised or full-screen window's glass has no rim: no bending, light or shade along its edges, which then lie on the
+    /// screen's edges (issue 2755: "when a window is maximized, the edge refraction effect just makes the window look inconsistent").
+    /// Off by default.
+    pub hg_flat_maximized: bool,
     /// Keep rustyfiles' windows visible to screen capture, screen sharing and remote desktop tools: a glass that could only be drawn by
     /// hiding its window from capture is not drawn, the window keeps its plain backdrop (`rf_win::glass::set_stay_in_capture`, issue
     /// 2513). Off by default.
@@ -2442,6 +2446,7 @@ impl Default for Settings {
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
+            hg_flat_maximized: false,
             glass_stay_in_capture: false,
             cursor_blur: false,
             cursor_blur_opacity: rf_win::cursor_blur::Params::default().opacity,

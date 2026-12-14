@@ -697,6 +697,9 @@ pub struct Workspace {
     /// The engine has drawn this window's glass and the window is see-through now. Until then it keeps its Mica: a transparent window
     /// with nothing behind it shows the desktop through the palette's translucent layers.
     glass_shown: bool,
+    /// Whether the engine was last told to draw this window's glass without its rim (`sync_glass_edges`, issue 2755); `None`: not told
+    /// since the glass was attached.
+    glass_flat: Option<bool>,
     /// How the engine last said it keeps the windows out of the capture: the settings page's note depends on it, and the engine can
     /// change it later (a session that fails makes it fall back).
     glass_capture: rf_win::glass::CaptureMode,
@@ -2179,6 +2182,7 @@ impl Workspace {
             glass_dark: None,
             glass_failed: false,
             glass_shown: false,
+            glass_flat: None,
             glass_capture: rf_win::glass::CaptureMode::Off,
             glass_gen: 0,
             sidebar_lens: false,
@@ -9783,6 +9787,7 @@ impl Workspace {
         }
         self.glass_hwnd = hwnd;
         self.glass_dark = Some(dark);
+        self.glass_flat = None;
         self.rail_peek_bg = None;
         // this is a window the user works in: its glass may freeze while it is not in front, if the setting is on (a dock island or a
         // menu never does)
@@ -9854,6 +9859,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Settings > HyperGlass > "No edge refraction on a window that fills the screen" (issue 2755): a maximised or full-screen window's
+    /// glass is drawn without its rim (no bending, light or shade at the edges, which lie on the screen's own edges then), any other
+    /// window's with it. Called from `render`, which a maximise, a restore and a change of the setting all bring; the engine is told
+    /// only when the answer changes, on its cheap path (one constant, no new picture of the screen).
+    fn sync_glass_edges(&mut self, window: &Window, cx: &App) {
+        if self.glass_hwnd == 0 || !self.glass_shown {
+            return;
+        }
+        let flat = cx.global::<crate::settings::Settings>().hg_flat_maximized && (window.is_maximized() || window.is_fullscreen());
+        if self.glass_flat == Some(flat) {
+            return;
+        }
+        // (nothing else sets this window's effects: the defaults are the window's normal glass)
+        let effects = rf_win::glass::GlassEffects { rim_edges: if flat { [0.0; 4] } else { [1.0; 4] }, ..Default::default() };
+        rf_win::glass::set_effects(self.glass_hwnd, effects);
+        self.glass_flat = Some(flat);
+    }
+
     /// Takes the glass off (the backdrop changed). Safe to call without glass.
     fn stop_glass(&mut self, window: &mut Window) {
         self.glass_gen = self.glass_gen.wrapping_add(1);
@@ -9901,6 +9924,7 @@ impl Render for Workspace {
             }
         }
         crate::image_cache::set_ui_scale(window.scale_factor());
+        self.sync_glass_edges(window, cx);
         // the text size (Settings > Appearance, issue 89): the window's base size, which the texts are given in
         let rem = crate::settings::rem_for(cx.global::<crate::settings::Settings>().text_percent);
         if f32::from(window.rem_size()) != rem {
