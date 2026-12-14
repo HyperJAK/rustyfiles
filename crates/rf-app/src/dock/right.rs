@@ -54,6 +54,8 @@ pub struct RightIsland {
     tray_extra: f32,
     /// Width reserved for the external overlay slot, in logical dock pixels.
     overlay_extra: f32,
+    /// Whether the dock has accepted the latest requested width.
+    overlay_width_pending: bool,
     /// The slot geometry last published on its HWND, avoiding per-frame property writes.
     overlay_published: Option<(isize, [i32; 4])>,
     /// The keys, once the keyboard is in the tray strip (`tray_strip::focus_strip`). Made when the island first draws a strip: without
@@ -164,7 +166,7 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, overlay_extra: 0.0, overlay_published: None, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
+        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, overlay_extra: 0.0, overlay_width_pending: false, overlay_published: None, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island.start_overlay_watch(cx);
@@ -185,14 +187,18 @@ impl RightIsland {
                         .unwrap_or(0.0);
                     if (requested - me.overlay_extra).abs() > 0.5 {
                         me.overlay_extra = requested;
+                        me.overlay_width_pending = true;
                         cx.notify();
                     }
-                    let width = me.wanted_width(cx);
-                    if (width - me.reported).abs() > 0.5
-                        && super::host::set_width(mon, Kind::Right, width, cx)
-                    {
-                        me.reported = width;
-                        cx.notify();
+                    if me.overlay_width_pending {
+                        let width = me.wanted_width(cx);
+                        if (width - me.reported).abs() <= 0.5 {
+                            me.overlay_width_pending = false;
+                        } else if super::host::set_width(mon, Kind::Right, width, cx) {
+                            me.reported = width;
+                            me.overlay_width_pending = false;
+                            cx.notify();
+                        }
                     }
                 }).is_ok();
                 if !alive {
