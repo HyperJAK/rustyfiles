@@ -4788,6 +4788,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Bir .iso dosyasına çift tıklamak onu Dosya Gezgini gibi bir sürücü olarak bağlar; içindeki kurulum programları eksiksiz çalışır")),
             sw("mount-images", p, s.mount_disk_images, |s, v| s.mount_disk_images = v),
         ));
+        // issue 2529: a picture inside an archive showed its type's icon only
+        v.push(card(
+            p,
+            L::Image,
+            t!("Arşivlerin içindeki resimlerin küçük resimleri"),
+            Some(t!("Arşivin içindeki resimler klasördeki gibi küçük resimle görünür; her biri bunun için geçici bir klasöre çıkarılır")),
+            sw("archive-thumbs", p, s.archive_thumbnails, |s, v| s.archive_thumbnails = v),
+        ));
     }
     {
         use crate::settings::QuickCompress as Q;

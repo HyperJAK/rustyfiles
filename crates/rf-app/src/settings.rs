@@ -1720,6 +1720,9 @@ pub struct Settings {
     /// (issues 1645, 1649: a game's installer inside an .iso said its files were damaged when it was started from the folder view,
     /// which extracts only the one file). Off by default; Mount in the right-click menu works either way.
     pub mount_disk_images: bool,
+    /// Pictures inside an archive opened like a folder show their thumbnails, as in a folder (issue 2529); each is extracted to the
+    /// temp folder for it, so it is off by default.
+    pub archive_thumbnails: bool,
     /// What a click on "Sıkıştır" in the right-click menu does: compress at once in this format, or (`Menu`) only open its submenu.
     pub quick_compress: QuickCompress,
     /// The "Create archive" dialog's last format, level and part size, which the next one opens with.
@@ -2434,6 +2437,7 @@ impl Default for Settings {
             address_real_names: false,
             browse_archives: true,
             mount_disk_images: false,
+            archive_thumbnails: false,
             quick_compress: QuickCompress::Zip,
             archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
@@ -3139,6 +3143,8 @@ impl Settings {
         rf_win::tray::set_icon_file(self.app_icon.as_deref());
         // (the rows programs paint themselves in the context menu: painted by a helper process while this is on)
         rf_win::menu_rows::set_enabled(self.menu.painted_rows);
+        // (issue 2529: pictures inside archives get thumbnails from extracted copies only while this is on)
+        rf_win::thumbs::set_member_copy(self.archive_thumbnails.then_some(crate::archive_view::thumb_copy as fn(&std::path::Path) -> Option<std::path::PathBuf>));
         crate::background::sync_tray(self.run_in_background, self.hide_tray_icon);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::cursor_blur::sync(self);

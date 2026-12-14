@@ -722,12 +722,28 @@ pub fn real_copy(path: &Path) -> Option<PathBuf> {
 
 /// [`real_copy`] that can be given up part way: `cancelled` is asked while the member is decoded (the partial file is removed).
 pub fn real_copy_with(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    copy_up_to(path, AUTO_COPY_MAX, cancelled)
+}
+
+/// Pictures inside archives up to this size are extracted for their thumbnails (issue 2529).
+const THUMB_COPY_MAX: u64 = 32 << 20;
+
+/// The file a picture inside an archive is pictured from in a folder's tiles (Settings' "thumbnails inside archives", issue 2529):
+/// extracted once, as [`real_copy`] is, and only for a picture of up to [`THUMB_COPY_MAX`]. Blocking: the thumbnail workers call it.
+pub fn thumb_copy(path: &Path) -> Option<PathBuf> {
+    if !rf_win::fileactions::is_image(path) {
+        return None;
+    }
+    copy_up_to(path, THUMB_COPY_MAX, &|| false)
+}
+
+fn copy_up_to(path: &Path, max: u64, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let (archive, inner) = split(path)?;
     let key = (archive.clone(), mtime_ms(&archive), inner);
     if let Some(p) = LOOK_COPIES.lock().unwrap().as_ref().and_then(|m| m.get(&key).cloned()).filter(|p| p.exists()) {
         return Some(p);
     }
-    match extract_items_max(&[path.to_path_buf()], Some(AUTO_COPY_MAX), cancelled, &mut |_| {}) {
+    match extract_items_max(&[path.to_path_buf()], Some(max), cancelled, &mut |_| {}) {
         Ok(mut v) => {
             let p = v.pop()?;
             let mut g = LOOK_COPIES.lock().unwrap();

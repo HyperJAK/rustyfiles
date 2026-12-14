@@ -3429,6 +3429,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Disk kalıplarını sürücü olarak bağla", "Mount disk images as drives"),
     ("Bir .iso dosyasına çift tıklamak onu Dosya Gezgini gibi bir sürücü olarak bağlar; içindeki kurulum programları eksiksiz çalışır", "A double click on an .iso file mounts it as a drive, as File Explorer does; the setup programs in it run with all their files"),
     ("Klasörde dönüştürülecek resim yok.", "There are no pictures to convert in the folder."),
+    ("Arşivlerin içindeki resimlerin küçük resimleri", "Thumbnails of pictures inside archives"),
+    ("Arşivin içindeki resimler klasördeki gibi küçük resimle görünür; her biri bunun için geçici bir klasöre çıkarılır", "Pictures inside an archive show thumbnails as in a folder; each is extracted to a temporary folder for it"),
     ("Düzenle", "Edit"),
     ("Üzerine yaz", "Overwrite"),
     ("Kaydedilmemiş değişiklikler", "Unsaved changes"),
