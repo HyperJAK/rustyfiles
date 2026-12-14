@@ -593,6 +593,13 @@ pub(crate) fn quit_when_idle(cx: &mut App) {
 
 /// The session/placement save on window close runs on a helper thread; write once more here,
 /// synchronously, so quitting cannot cut it off (a small file, only at exit).
+/// When the pointer hides on a key press. GPUI's default hid it on every key that ran an action too (Backspace, Enter, the
+/// arrows), until the mouse moved (issue 2489: "I double-click into a folder, press Backspace without moving the mouse, and the
+/// pointer is gone"). Explorer hides it only while text is typed, and only with Windows' "Hide pointer while typing" on.
+pub(crate) fn follow_pointer_hiding(cx: &mut App) {
+    cx.set_cursor_hide_mode(if rf_win::sysparams::pointer_hides_while_typing() { CursorHideMode::OnTyping } else { CursorHideMode::Never });
+}
+
 fn save_and_quit(cx: &mut App) {
     // The quit and a second launch's request meet here (GitHub issue 15): a request that was taken and is not acted on yet stops the
     // quit (it opens a window, and that keeps the process); once the quit goes ahead, requests are refused with `leaving` and the
@@ -1352,6 +1359,7 @@ pub fn main() {
         rf_win::shell::mark_ui_thread();
         start_mark("app running");
         gpui_kit::init(cx);
+        follow_pointer_hiding(cx);
         ui_stall::start(cx);
         // (always on and cheap: a line in the log when the window stops answering for a second or more, issue 748)
         rf_win::ui_watch::start(if dock { "dock" } else { "file manager" });
