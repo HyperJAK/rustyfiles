@@ -157,6 +157,50 @@ fn connect_dialog(view: View, root: PathBuf, current: Option<String>, window: &m
     );
 }
 
+/// The right-click menu's Git submenu inside a repository (issue 2284: it offered only Initialize and Clone, which a repository
+/// has no use for): stage and unstage the selection (`paths`, empty for the folder's background), then what the status bar's sync
+/// button offers. Pull and Push without a remote end in git's own message in the Status Center.
+pub fn repo_menu_items(view: View, root: PathBuf, paths: Vec<PathBuf>) -> Vec<Item> {
+    type Op = fn(&Path, &mut dyn FnMut(&str)) -> anyhow::Result<()>;
+    let op = |label: &'static str, icon: L, title: &'static str, f: Op| {
+        let (view, root) = (view.clone(), root.clone());
+        Item::action(label, MenuIcon::Lucide(icon), move |_, cx| run_op(cx, format!("{}: {}", crate::i18n::t(title), repo_name(&root)), root.clone(), f, view.clone()))
+    };
+    let mut items = Vec::new();
+    if !paths.is_empty() {
+        type PathsOp = fn(&Path, &[PathBuf]) -> anyhow::Result<()>;
+        let on_paths = |label: &'static str, icon: L, title: &'static str, f: PathsOp| {
+            let (view, root, paths) = (view.clone(), root.clone(), paths.clone());
+            Item::action(label, MenuIcon::Lucide(icon), move |_, cx| {
+                let (view, root, paths) = (view.clone(), root.clone(), paths.clone());
+                crate::status_center::start_with(
+                    cx,
+                    format!("{}: {}", crate::i18n::t(title), repo_name(&root)),
+                    move |_| {
+                        f(&root, &paths)?;
+                        Ok(true)
+                    },
+                    Some(Box::new(move |_, cx| refresh(&view, cx))),
+                );
+            })
+        };
+        items.push(on_paths(t!("Kayda ekle (stage)"), L::Plus, "Kayda ekleniyor", git::stage));
+        items.push(on_paths(t!("Kayıttan çıkar (unstage)"), L::Minus, "Kayıttan çıkarılıyor", git::unstage));
+        items.push(Item::Separator);
+    }
+    {
+        let (view, root) = (view.clone(), root.clone());
+        items.push(Item::action(t!("Değişiklikleri kaydet (commit)…"), MenuIcon::Lucide(L::GitCommitHorizontal), move |window, cx| commit_dialog(view.clone(), root.clone(), window, cx)));
+    }
+    items.extend([
+        Item::Separator,
+        op(t!("Çek (pull)"), L::ArrowDown, "Çekiliyor", git::pull),
+        op(t!("Gönder (push)"), L::ArrowUp, "Gönderiliyor", git::push),
+        op(t!("Uzak depodan getir (fetch)"), L::CloudDownload, "Getiriliyor", git::fetch),
+    ]);
+    items
+}
+
 /// "Initialize Git repository" for a folder that is not in one.
 pub fn init_repo(view: View, dir: PathBuf, cx: &mut App) {
     let title = format!("{} {}", t!("Git deposu başlatılıyor:"), repo_name(&dir));

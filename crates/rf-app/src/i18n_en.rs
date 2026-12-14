@@ -3428,5 +3428,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Yalnız Markdown ve düz metin", "Markdown and plain text only"),
     ("Ctrl+Shift+Enter: yönetici olarak", "Ctrl+Shift+Enter: as administrator"),
     ("Bir program seç ve hatırla…", "Choose a program and remember it…"),
+    ("Kayda ekle (stage)", "Stage"),
+    ("Kayıttan çıkar (unstage)", "Unstage"),
+    ("Kayda ekleniyor", "Staging"),
+    ("Kayıttan çıkarılıyor", "Unstaging"),
+    ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
 ];
 

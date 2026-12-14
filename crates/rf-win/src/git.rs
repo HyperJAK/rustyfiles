@@ -951,6 +951,42 @@ pub fn commit_all(root: &Path, message: &str) -> Result<()> {
     text_of(child.wait_with_output().map_err(spawn_err)?, crate::tr::tr(FAILED)).map(|_| ())
 }
 
+/// The paths as git is given them: relative to the repository's root, with forward slashes (`.` for the root itself), so that a git
+/// run through WSL reads them too. A path outside `root` is left out.
+pub fn repo_relative(root: &Path, paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|p| p.strip_prefix(root).ok())
+        .map(|r| {
+            let s = r.to_string_lossy().replace('\\', "/");
+            if s.is_empty() { ".".to_string() } else { s }
+        })
+        .collect()
+}
+
+/// `git add` of these files and folders (issue 2284: the menu could only start or clone a repository).
+pub fn stage(root: &Path, paths: &[PathBuf]) -> Result<()> {
+    let rel = repo_relative(root, paths);
+    if rel.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["add", "-A", "--"];
+    args.extend(rel.iter().map(String::as_str));
+    git_text(root, &args, crate::tr::tr("Değişiklikler eklenemedi")).map(|_| ())
+}
+
+/// Takes these files and folders out of what the next commit records (`git reset -q -- paths`: works before the first commit too,
+/// where `git restore --staged` does not).
+pub fn unstage(root: &Path, paths: &[PathBuf]) -> Result<()> {
+    let rel = repo_relative(root, paths);
+    if rel.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["reset", "-q", "--"];
+    args.extend(rel.iter().map(String::as_str));
+    git_text(root, &args, crate::tr::tr("Değişiklikler geri alınamadı")).map(|_| ())
+}
+
 /// `git init` in `dir` (created when missing).
 pub fn init(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("Klasör oluşturulamadı")))?;
@@ -1085,6 +1121,13 @@ fn rel_inside(root: &Path, dir: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paths_reach_git_relative_to_the_repository_with_forward_slashes() {
+        let root = Path::new(r"C:\src\app");
+        let paths = [PathBuf::from(r"C:\src\app\ui\main.rs"), PathBuf::from(r"C:\src\app"), PathBuf::from(r"D:\other.txt")];
+        assert_eq!(super::repo_relative(root, &paths), vec!["ui/main.rs".to_string(), ".".to_string()]);
+    }
+
     use super::*;
 
     /// A repository whose own config runs programs (a clean filter, a file monitor): reading its

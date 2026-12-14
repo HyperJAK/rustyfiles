@@ -905,6 +905,11 @@ impl FolderView {
                 });
             }));
         }
+        // the selection in a Git repository: stage, unstage, and the repository's own commands (issue 2284)
+        if let Some(status) = self.git.as_ref().filter(|_| mp.git_menu && !in_archive && !self.is_search()) {
+            let git_items = crate::git_ui::repo_menu_items(me.clone(), status.root.clone(), items.to_vec());
+            push_opt("git_menu", Item::sub("Git", icon(L::GitBranch), git_items), &mut v, &mut demoted);
+        }
         let props_in_more = mp.properties && mp.in_more("properties");
         if props_in_more {
             demoted.push(Item::action(t!("Özellikler"), icon(L::Wrench), act(me, |v, _, cx| v.properties(cx))).hint(crate::keymap_editor::menu_keys("Alt+Enter", cx)));
@@ -1055,6 +1060,9 @@ impl FolderView {
                 git_items.push(Item::action(t!("Git deposu başlat"), icon(L::GitBranchPlus), move |_, cx| crate::git_ui::init_repo(m.clone(), d.clone(), cx)));
                 let (m, d) = (me.clone(), dir.to_path_buf());
                 git_items.push(Item::action(t!("Depoyu klonla…"), icon(L::GitFork), move |w, cx| crate::git_ui::clone_dialog(m.clone(), d.clone(), w, cx)));
+            } else if let Some(status) = &self.git {
+                // inside one: commit, pull, push, fetch (issue 2284)
+                git_items.extend(crate::git_ui::repo_menu_items(me.clone(), status.root.clone(), Vec::new()));
             }
             if !git_items.is_empty() {
                 push_opt("git_menu", Item::sub("Git", icon(L::GitBranch), git_items), &mut v, &mut demoted);
