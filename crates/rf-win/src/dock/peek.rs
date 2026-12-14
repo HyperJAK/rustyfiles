@@ -8,6 +8,12 @@
 //! docks call it with five arguments: on or off, the window to show, the window to keep above it, what started it (3: the taskbar's
 //! thumbnails) and a rectangle (none). A missing export is no error: the cards are only marked, as before.
 //!
+//! ONLY WITH THE `dwmapi.dll` IT WAS CHECKED ON ([`CHECKED_DWMAPI`]). The export is undocumented and called by its number, so a
+//! Windows that changed what it takes could take the dock down with the call. The guard is the file's own version, not the Windows
+//! build: the export lives in that file, and 24H2 (26100), 25H2 (26200) and 26H2 (26300) are one release switched on by enablement
+//! packages that share it (10.0.26100.x). Checked with a real pointer on Windows 11 26H2 build 26300.10251, whose `dwmapi.dll` is
+//! 10.0.26100.10068. With any other version nothing is called and the cards are only marked, as before.
+//!
 //! THE TIMING is [`Machine`] (pure, tested): a peek starts after the pointer has rested on one card for [`DELAY_MS`]; once one is on,
 //! moving to another card shows that window at once, and leaving the cards ends it after [`LINGER_MS`] (the pointer crosses the gaps
 //! between cards, and the toolkit may report the old card's leave after the new one's enter).
@@ -130,10 +136,29 @@ type ActivateLivePreview = unsafe extern "system" fn(i32, isize, isize, u32, *co
 const TRIGGER_THUMBNAILS: u32 = 3;
 const TRIGGER_END: u32 = 4;
 
-/// The export, looked up once. `None`: this Windows has none.
+/// The `dwmapi.dll` versions peek is called with: the ones it was checked on (see the top of this file), as major, minor and build.
+/// The fourth part is left out: it is the monthly update's number, which changes every month without changing what the export takes.
+/// Add a version only after trying it with a real pointer.
+pub const CHECKED_DWMAPI: &[[u16; 3]] = &[[10, 0, 26100]];
+
+/// Whether peek may be called with the `dwmapi.dll` of file version `version` ("10.0.26100.10068"; `None`, unreadable: never). Pure.
+pub fn checked_dwmapi(version: Option<&str>) -> bool {
+    let Some(version) = version else { return false };
+    let mut parts = version.split('.').map(|p| p.trim().parse::<u16>().ok());
+    let (Some(Some(major)), Some(Some(minor)), Some(Some(build))) = (parts.next(), parts.next(), parts.next()) else { return false };
+    CHECKED_DWMAPI.contains(&[major, minor, build])
+}
+
+/// The export, looked up once. `None`: this Windows has none, or its `dwmapi.dll` is not a version it was checked on.
 fn export() -> Option<ActivateLivePreview> {
     static F: OnceLock<usize> = OnceLock::new();
     let f = *F.get_or_init(|| unsafe {
+        // the file the name below loads: dwmapi.dll is a known DLL, always the one in the system folder
+        let version = crate::pe::info(&super::taskmgr::system_dir().join("dwmapi.dll")).and_then(|i| i.version);
+        if !checked_dwmapi(version.as_deref()) {
+            log::info!("dock: peek is off with dwmapi.dll {version:?} (checked on {CHECKED_DWMAPI:?})");
+            return 0;
+        }
         use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         use windows::core::{PCSTR, w};
         let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll")) else { return 0 };
@@ -275,6 +300,18 @@ mod tests {
         m.enter(2000, B);
         m.off_cards(2100);
         assert_eq!(m.tick(2000 + DELAY_MS), Act::Nothing);
+    }
+
+    #[test]
+    fn peek_is_called_only_with_the_dwmapi_it_was_checked_on() {
+        assert!(checked_dwmapi(Some("10.0.26100.10068")), "tried with a real pointer");
+        assert!(checked_dwmapi(Some("10.0.26100.1")), "another monthly update of the same file");
+        assert!(!checked_dwmapi(Some("10.0.26101.1")), "a newer file waits until it is tried");
+        assert!(!checked_dwmapi(Some("10.0.22621.4111")), "Windows 11 23H2's file was not checked");
+        assert!(!checked_dwmapi(Some("10.0.19041.5000")), "Windows 10's file was not checked");
+        assert!(!checked_dwmapi(Some("10.0")), "a version cut short never");
+        assert!(!checked_dwmapi(Some("ten")), "a version that is not numbers never");
+        assert!(!checked_dwmapi(None), "an unreadable version never");
     }
 
     #[test]
