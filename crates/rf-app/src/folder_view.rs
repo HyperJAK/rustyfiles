@@ -10503,10 +10503,14 @@ impl FolderView {
                             // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
                             // list only; the file and Windows' own recent items are left alone.
                             // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
-                            let extra = vec![
+                            let mut extra = vec![
                                 rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
                                 rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
                             ];
+                            // a recent folder can be pinned to the sidebar and Home's Quick access, as from the list (issue 1473)
+                            if is_dir {
+                                extra.insert(0, rf_win::ctxmenu::ExtraItem { id: 3, label: t!("Kenar çubuğuna sabitle").to_string(), enabled: true });
+                            }
                             let remove_path = path.clone();
                             let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
                             rf_win::sta::run(move |owner| {
@@ -10528,7 +10532,12 @@ impl FolderView {
                             });
                             cx.spawn(async move |this, cx| {
                                 let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                // (Windows' own "Pin to Quick access" pins only when Explorer asks, so from here it did nothing
+                                // that showed, issue 1473: it pins the folder in rustyfiles' Quick access, as our own item does)
+                                let pin_verb = matches!(&outcome, rf_win::ctxmenu::MenuOutcome::Invoked(v) if v.eq_ignore_ascii_case("pintohome"));
+                                if is_dir && (outcome == rf_win::ctxmenu::MenuOutcome::Custom(3) || pin_verb) {
+                                    let _ = this.update(cx, |v, cx| v.pin(remove_path.clone(), cx));
+                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
                                     let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
                                 } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
                                     let at = crate::places::now_ms_pub();
