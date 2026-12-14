@@ -1129,6 +1129,9 @@ impl Render for RightIsland {
                     {
                         self.overlay_published = Some((hwnd, rect));
                     }
+                } else {
+                    rf_win::dock::island::clear_overlay_slot(hwnd);
+                    self.overlay_published = None;
                 }
             } else {
                 self.overlay_published = None;
