@@ -35,7 +35,12 @@ impl Location {
         let s = s.trim().trim_matches('"').trim_end_matches('\\').to_ascii_lowercase();
         match s.as_str() {
             THIS_PC_PARSING | "shell:mycomputerfolder" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}" => Some(Self::this_pc()),
-            HOME_SHELL_PARSING | "::{679f85cb-0220-4080-b29b-5540cc05aab6}" => Some(Self::Home),
+            // (the `shell:::` forms too: Explorer hands Home over that way, and a name we did not know went back to Explorer, so a
+            // click on File Explorer's taskbar button started rustyfiles for a moment and then opened Explorer)
+            HOME_SHELL_PARSING
+            | "::{679f85cb-0220-4080-b29b-5540cc05aab6}"
+            | "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"
+            | "shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}" => Some(Self::Home),
             "::{645ff040-5081-101b-9f08-00aa002f954e}" | "shell:recyclebinfolder" | "shell:::{645ff040-5081-101b-9f08-00aa002f954e}" => {
                 Some(Location::RecycleBin)
             }
@@ -372,6 +377,9 @@ mod tests {
         assert_eq!(Location::from_shell_name("shell:RecycleBinFolder"), Some(Location::RecycleBin));
         assert_eq!(Location::from_shell_name("shell:MyComputerFolder"), Some(Location::this_pc()));
         assert_eq!(Location::from_shell_name("::{679F85CB-0220-4080-B29B-5540CC05AAB6}"), Some(Location::Home));
+        // Home as Explorer hands it over from its taskbar button: opened here, never handed back to Explorer
+        assert_eq!(Location::from_shell_name("shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"), Some(Location::Home));
+        assert_eq!(Location::from_shell_name("shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"), Some(Location::Home));
         // Control Panel etc. stay with Explorer
         assert_eq!(Location::from_shell_name("::{26EE0668-A00A-44D7-9371-BEB064C98683}"), None);
         assert_eq!(Location::from_shell_name(r"C:\Windows"), None);

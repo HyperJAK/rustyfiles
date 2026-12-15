@@ -377,6 +377,13 @@ pub fn items_by_keys(keys: &[String]) -> anyhow::Result<Vec<RecycleItem>> {
 /// bin's ID list and theirs), so the item's `$R` data and `$I` record go together, and its scope is only the items found by key.
 /// No keys, or none found: an error, nothing is deleted.
 pub fn delete_by_keys(keys: &[String]) -> anyhow::Result<()> {
+    delete_by_keys_tracked(keys, None)
+}
+
+/// [`delete_by_keys`], reporting its progress to `tracker` (the app's own progress card; the engine's window stays away, see
+/// below). WHY: a permanent delete from the Recycle Bin showed nothing at all while it ran, however many items it had: the engine
+/// was told to be silent (issue 870) and nothing else watched it. A cancel from the card stops the engine between items.
+pub fn delete_by_keys_tracked(keys: &[String], tracker: Option<std::sync::Arc<crate::fileops::Tracker>>) -> anyhow::Result<()> {
     anyhow::ensure!(!keys.is_empty(), "no items to delete");
     refuse_without_shell(crate::engine_guard::Op::DeleteFromBin)?;
     let folder = bin_folder()?;
@@ -394,8 +401,13 @@ pub fn delete_by_keys(keys: &[String]) -> anyhow::Result<()> {
         let items = SHCreateShellItemArray(Some(root.0), None, Some(&children))?;
         let op = crate::fileops::new_op(FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0)?;
         op.DeleteItems(&items)?;
-        op.PerformOperations()?;
-        op.GetAnyOperationsAborted()?.as_bool()
+        match tracker {
+            Some(t) => !crate::fileops::perform_tracked(&op, t, crate::engine_guard::Life::new())?,
+            None => {
+                op.PerformOperations()?;
+                op.GetAnyOperationsAborted()?.as_bool()
+            }
+        }
     };
     finish_delete_items(aborted, crate::fastrecycle::notify_bin)
 }
@@ -412,13 +424,21 @@ fn finish_delete_items(aborted: bool, notify: impl FnOnce()) -> anyhow::Result<(
 pub struct ShellBin {
     dirs: Vec<PathBuf>,
     paths: HashMap<String, String>,
+    /// Where the delete reports its progress (the app's card), if anywhere.
+    tracker: Option<std::sync::Arc<crate::fileops::Tracker>>,
 }
 
 impl ShellBin {
     pub fn new(paths: &[String]) -> Self {
         let dirs: HashSet<_> = paths.iter().filter_map(|p| Path::new(p).parent().map(Path::to_owned)).collect();
         let paths = paths.iter().map(|p| (rf_core::recycle_bin::key_of(p), p.clone())).collect();
-        Self { dirs: dirs.into_iter().collect(), paths }
+        Self { dirs: dirs.into_iter().collect(), paths, tracker: None }
+    }
+
+    /// The same, with the delete's progress reported to `tracker`.
+    pub fn with_tracker(mut self, tracker: std::sync::Arc<crate::fileops::Tracker>) -> Self {
+        self.tracker = Some(tracker);
+        self
     }
 }
 
@@ -431,7 +451,8 @@ impl rf_core::recycle_bin::BinBackend for ShellBin {
     fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> {
         let paths = keys.iter().map(|k| self.paths.get(k).cloned()).collect::<Option<Vec<_>>>()
             .ok_or_else(|| anyhow::anyhow!(crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı")))?;
-        crate::sta::call(SHELL_LIMIT, move || delete_by_keys(&paths)).unwrap_or_else(|| Err(anyhow::Error::new(rf_core::recycle_bin::TimedOut)))
+        let tracker = self.tracker.clone();
+        crate::sta::call(SHELL_LIMIT, move || delete_by_keys_tracked(&paths, tracker)).unwrap_or_else(|| Err(anyhow::Error::new(rf_core::recycle_bin::TimedOut)))
     }
 }
 
@@ -441,10 +462,32 @@ pub fn empty(confirm: bool) -> anyhow::Result<()> {
     if !confirm && FAST_EMPTY.load(std::sync::atomic::Ordering::Relaxed) {
         // (issue 952: emptying a big bin through the shell took minutes, item by item; deleting its own files in parallel is far quicker.)
         // What is left after it (another user's items, a drive whose folder could not be read) still goes through the shell below.
-        if let Err(e) = empty_own_files() {
+        if let Err(e) = empty_own_files(std::sync::Arc::new(crate::fileops::Tracker::new(Box::new(|_, _, _| {}), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))) {
             log::warn!("recycle: fast empty: {e:#}");
         }
     }
+    empty_rest(confirm)
+}
+
+/// [`empty`] with no question, reporting to `tracker` (the app's own progress card): how many of the bin's own files are gone
+/// while they are deleted (`Settings::fast_empty_bin`), and a Cancel from the card stops before Windows empties the rest. Windows'
+/// own emptying tells nothing of its progress, so the card shows that the bin is being emptied until it is done. `Ok(false)` when
+/// cancelled.
+pub fn empty_tracked(tracker: std::sync::Arc<crate::fileops::Tracker>) -> anyhow::Result<bool> {
+    let cancel = tracker.cancel.clone();
+    if FAST_EMPTY.load(std::sync::atomic::Ordering::Relaxed)
+        && let Err(e) = empty_own_files(tracker)
+    {
+        log::warn!("recycle: fast empty: {e:#}");
+    }
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(false);
+    }
+    empty_rest(false)?;
+    Ok(true)
+}
+
+fn empty_rest(confirm: bool) -> anyhow::Result<()> {
     ensure_com();
     if confirm {
         // (issue 1414: Windows' "empty the bin?" question was drawn light with Windows in dark mode)
@@ -470,7 +513,7 @@ fn record_of_item(name: &str) -> Option<String> {
 /// Deletes this user's bin items on the local drives with our parallel delete: every item (`$R...`) first, then each record
 /// (`$I...`) whose item is gone, so an item that could not be deleted keeps its record and still shows in the bin. Anything else
 /// in the folder (`desktop.ini`) stays.
-fn empty_own_files() -> anyhow::Result<()> {
+fn empty_own_files(tracker: std::sync::Arc<crate::fileops::Tracker>) -> anyhow::Result<()> {
     let (dirs, _) = user_dirs()?;
     let mut items = Vec::new();
     let mut records = Vec::new();
@@ -487,7 +530,6 @@ fn empty_own_files() -> anyhow::Result<()> {
     if items.is_empty() {
         return Ok(());
     }
-    let tracker = std::sync::Arc::new(crate::fileops::Tracker::new(Box::new(|_, _, _| {}), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16);
     let done = crate::fastdelete::delete_without_shell(&items, tracker, threads);
     for (item, record) in &records {
