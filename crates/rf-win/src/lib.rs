@@ -23,6 +23,8 @@ pub mod complete;
 pub mod ctxmenu;
 pub mod cursor_blur;
 pub mod extpin;
+pub mod menu_look;
+pub mod menu_rows;
 pub mod memory;
 pub mod menu_theme;
 pub mod default_fm;
@@ -47,12 +49,14 @@ pub mod fastcopy;
 pub mod fastdelete;
 pub mod fastrecycle;
 pub mod fileops;
+pub mod grant_access;
 pub mod foldersize;
 pub mod everything;
 pub mod sysparams;
 pub mod overlays;
 pub mod press_activate;
 pub mod syncroots;
+pub mod syncstatus;
 pub mod git;
 pub mod git_program;
 pub mod wt_profiles;
@@ -64,8 +68,10 @@ pub mod indexer;
 pub mod inputlang;
 pub mod known;
 pub mod libraries;
+pub mod adb;
 pub mod ftp;
 pub mod sftp;
+pub mod remote;
 pub mod keys;
 pub mod explorer_catch;
 pub mod look;
@@ -80,6 +86,7 @@ pub mod pkgverbs;
 pub mod portable;
 pub mod neighbours;
 pub mod openrules;
+pub mod openwith;
 pub mod ownfolder;
 pub mod picker_uia;
 pub mod taskbar_autohide;
@@ -127,7 +134,8 @@ pub mod convert_documents;
 pub mod device_eject;
 pub mod scrollbars;
 pub mod sendto;
-pub mod startup;
+/// Windows sign-in start-up entries live in their own crate (`rf-startup`) so add-ons can use them without the rest of `rf-win`.
+pub use rf_startup as startup;
 pub mod single_instance;
 pub mod snip;
 // the text in a picture, read by Windows' own OCR engine (the snip's Copy text)
@@ -184,6 +192,56 @@ pub fn explorer_age_ms() -> Option<u64> {
     let now = unsafe { GetSystemTimePreciseAsFileTime() };
     let now = ((now.dwHighDateTime as u64) << 32) | now.dwLowDateTime as u64;
     Some(now.saturating_sub(start) / 10_000)
+}
+
+// kernel32's job calls: the `windows` crate feature that wraps them is not enabled here, and two read-only calls do not justify one.
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn IsProcessInJob(process: *mut std::ffi::c_void, job: *mut std::ffi::c_void, result: *mut i32) -> i32;
+    fn QueryInformationJobObject(job: *mut std::ffi::c_void, class: i32, info: *mut std::ffi::c_void, len: u32, returned: *mut u32) -> i32;
+}
+
+/// `JOBOBJECT_BASIC_LIMIT_INFORMATION` (winnt.h).
+#[repr(C)]
+#[derive(Default)]
+struct BasicLimits {
+    per_process_user_time: i64,
+    per_job_user_time: i64,
+    flags: u32,
+    min_working_set: usize,
+    max_working_set: usize,
+    active_processes: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+/// `JOB_OBJECT_LIMIT_BREAKAWAY_OK` and `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK` (winnt.h).
+const BREAKAWAY_OK: u32 = 0x0800;
+const SILENT_BREAKAWAY_OK: u32 = 0x1000;
+
+/// What the job object this process runs in lets it do: `None` when it runs in none (or that cannot be read), else whether a child
+/// may be started outside the job (`CREATE_BREAKAWAY_FROM_JOB`). A job whose children leave it by themselves counts as none.
+///
+/// WHY (issue 1768): the sign-in task (`dialogs::set_sign_in_task`) starts rustyfiles inside Task Scheduler's job, and every program
+/// started from rustyfiles was in that job too: Mod Organizer 2, which starts its own programs out of its job, got "access denied".
+pub fn job_breakaway() -> Option<bool> {
+    let mut in_job = 0i32;
+    // SAFETY: a query about this process (-1 is its own pseudo handle) into values of this function's own
+    unsafe {
+        if IsProcessInJob(-1isize as *mut _, std::ptr::null_mut(), &mut in_job) == 0 || in_job == 0 {
+            return None;
+        }
+        let mut limits = BasicLimits::default();
+        // (2: JobObjectBasicLimitInformation; a null job is the job of this process)
+        if QueryInformationJobObject(std::ptr::null_mut(), 2, &mut limits as *mut BasicLimits as *mut _, size_of::<BasicLimits>() as u32, std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        if limits.flags & SILENT_BREAKAWAY_OK != 0 {
+            return None;
+        }
+        Some(limits.flags & BREAKAWAY_OK != 0)
+    }
 }
 
 /// Milliseconds since this process was created (start-up timing).

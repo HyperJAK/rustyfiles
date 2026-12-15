@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::geometry::{self, Rect};
 use super::viewer::{Prepared, Probe, Viewer, pick};
 use crate::look::config::LookSettings;
+use crate::prompt::{self, Button, Kind};
 use crate::t;
 use crate::theme::{self, Palette};
 
@@ -44,6 +45,24 @@ pub(crate) fn hwnd_of(window: &Window) -> isize {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
         _ => 0,
     }
+}
+
+/// Something the preview does that would throw the editor's text away: it asks first when the
+/// text box has unsaved changes.
+#[derive(Clone)]
+enum Leave {
+    /// The window closes.
+    Close,
+    /// The file opens in its program and the window closes.
+    Open,
+    /// The file is read again.
+    Reload,
+    /// The list the preview was opened from steps to the next (true) or the previous item.
+    Step(bool),
+    /// The window shows another file.
+    Path(PathBuf),
+    /// The window compares two other files.
+    Pair(PathBuf, PathBuf),
 }
 
 pub struct LookWindow {
@@ -213,7 +232,8 @@ impl LookWindow {
             if this.pinned {
                 return;
             }
-            if cx.global::<LookSettings>().look_close_on_lost_focus {
+            // (an editor with unsaved text keeps the window: closing it silently would lose the text)
+            if cx.global::<LookSettings>().look_close_on_lost_focus && !this.viewer.unsaved(cx) {
                 window.remove_window();
             }
         })];
@@ -243,6 +263,12 @@ impl LookWindow {
         if cx.global::<LookSettings>().look_focus_on_open {
             window.focus(&focus, cx);
         }
+        // The window's own close button asks too when the editor has unsaved text (the discard
+        // button then closes the window, see `confirm_close`).
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.upgrade().map_or(true, |this| this.update(cx, |v, cx| v.confirm_close(window, cx)))
+        });
         let hwnd = hwnd_of(window);
         // Opened without the keyboard ("focus on open" off), the window is never active, so it never stops being active either and
         // "close when another window is activated" did nothing (issue 235). Until it has been in front once, the window that was in
@@ -259,13 +285,15 @@ impl LookWindow {
                     }
                     let gone = front != 0 && front != opener;
                     let close = this
-                        .update(cx, |this, cx| gone && !this.pinned && cx.global::<LookSettings>().look_close_on_lost_focus)
+                        .update(cx, |this, cx| {
+                            gone && !this.pinned && !this.viewer.unsaved(cx) && cx.global::<LookSettings>().look_close_on_lost_focus
+                        })
                         .unwrap_or(false);
                     if this.upgrade().is_none() {
                         return;
                     }
                     if close {
-                        let _ = cx.update(|window, _| window.remove_window());
+                        let _ = this.update_in(cx, |v, window, cx| v.close_window(window, cx));
                         return;
                     }
                 }
@@ -451,7 +479,9 @@ impl LookWindow {
             while rx.next().await.is_some() {
                 let now = stamp(&path);
                 let auto = this.update(cx, |_, cx| cx.global::<LookSettings>().look_auto_reload).unwrap_or(false);
-                let reload = should_reload(auto, last.is_some(), now.is_some(), now != last);
+                // changes not saved are kept: the file is not read again under them (issue 1914)
+                let unsaved = this.update(cx, |v, cx| v.viewer.unsaved(cx)).unwrap_or(false);
+                let reload = !unsaved && should_reload(auto, last.is_some(), now.is_some(), now != last);
                 last = now;
                 if reload {
                     let _ = this.update_in(cx, |v, window, cx| {
@@ -464,7 +494,12 @@ impl LookWindow {
         }));
     }
 
+    /// Shows another file, but not over the editor's unsaved text: that is asked about first.
     pub(crate) fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(Leave::Path(path), window, cx);
+    }
+
+    fn set_path_now(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.path = path;
         self.other = None;
         self.reload_viewer(true, window, cx);
@@ -472,6 +507,10 @@ impl LookWindow {
 
     /// Shows two files side by side; the next `set_path` goes back to one.
     pub(crate) fn set_pair(&mut self, left: PathBuf, right: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(Leave::Pair(left, right), window, cx);
+    }
+
+    fn set_pair_now(&mut self, left: PathBuf, right: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.path = left;
         self.other = Some(right);
         self.reload_viewer(true, window, cx);
@@ -479,7 +518,98 @@ impl LookWindow {
 
     /// F5 / Yeniden yükle: aynı dosya, aynı boyut.
     pub(crate) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(Leave::Reload, window, cx);
+    }
+
+    fn reload_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reload_viewer(false, window, cx);
+    }
+
+    /// Closes the window, but not over unsaved text (then it asks first). True when it closed now.
+    pub(crate) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.viewer.unsaved(cx) {
+            self.leave(Leave::Close, window, cx);
+            false
+        } else {
+            window.remove_window();
+            true
+        }
+    }
+
+    /// The window's close button: true when it may close now; with unsaved text the question is
+    /// shown and its discard button closes the window.
+    fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.viewer.unsaved(cx) {
+            return true;
+        }
+        self.leave(Leave::Close, window, cx);
+        false
+    }
+
+    /// Does `what`, or asks first when the editor has unsaved text (its discard button then does
+    /// it). One question at a time: a second request replaces the pending action.
+    fn leave(&mut self, what: Leave, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.viewer.unsaved(cx) {
+            self.leave_now(what, window, cx);
+            return;
+        }
+        // a comparison asks its own question, which can also save (issue 1914)
+        if self.asks_about_changes(cx) {
+            return;
+        }
+        let this = cx.entity();
+        prompt::show(
+            t!("Kaydedilmemiş değişiklikler"),
+            Some(t!("Kaydedilmemiş değişiklikler atılsın mı?").into()),
+            None,
+            vec![
+                Button::new(t!("At"), Kind::Danger, move |_, window, cx| {
+                    let _ = this.clone().update(cx, |v, cx| v.leave_now(what.clone(), window, cx));
+                    Ok(())
+                }),
+                Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
+    fn leave_now(&mut self, what: Leave, window: &mut Window, cx: &mut Context<Self>) {
+        match what {
+            Leave::Close => window.remove_window(),
+            Leave::Open => {
+                self.open_file();
+                window.remove_window();
+            }
+            Leave::Reload => self.reload_now(window, cx),
+            Leave::Step(forward) => {
+                // (the text is let go here: stepping brings another file's preview, and the
+                // window would otherwise ask again about the same text)
+                self.viewer.discard_edit(cx);
+                crate::look::app::step(forward);
+            }
+            Leave::Path(path) => self.set_path_now(path, window, cx),
+            Leave::Pair(left, right) => self.set_pair_now(left, right, window, cx),
+        }
+    }
+
+    /// A viewer with its own question about changes not saved (blocks copied in a comparison, issue 1914: "Save and close /
+    /// Close without saving / Cancel") shows it, and the window keeps the viewer (true).
+    pub(crate) fn asks_about_changes(&mut self, cx: &mut Context<Self>) -> bool {
+        let asks = self.viewer.unsaved(cx) && self.viewer.ask_before_closing(cx);
+        if asks {
+            // asked from rustyfiles (Space, another selection), the question would be behind it: in front, without the keyboard
+            if !self.topmost {
+                rf_win::look::win::raise_without_focus(self.hwnd);
+            }
+            cx.notify();
+        }
+        asks
+    }
+
+    /// Closes the window, unless changes not saved are asked about first (issue 1914). Whether it closed.
+    pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.request_close(window, cx)
     }
 
     pub(crate) fn set_topmost(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -554,10 +684,14 @@ impl LookWindow {
 
     fn drag_out(&self) {
         let items = vec![self.path.clone()];
-        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        unsafe {
+        #[cfg(windows)]
+        let ui_thread = unsafe {
+            let tid = windows::Win32::System::Threading::GetCurrentThreadId();
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-        }
+            tid
+        };
+        #[cfg(not(windows))]
+        let ui_thread = 0u32;
         rf_win::sta::run_drag(move |owner| {
             if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &items) {
                 log::warn!("look drag: {e:#}");
@@ -592,7 +726,7 @@ impl LookWindow {
     }
 
     /// `width`: the window's width (logical px), which the bar's own content must stay within.
-    fn render_bar(&mut self, p: &Palette, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_bar(&mut self, p: &Palette, width: f32, maximized: bool, controls: bool, cx: &mut Context<Self>) -> AnyElement {
         let show_reload = cx.global::<LookSettings>().look_show_reload;
         let run_tip: SharedString = if self.is_executable() { t!("Çalıştır").into() } else { t!("Aç").into() };
         let overlay = self.overlay_titlebar;
@@ -628,9 +762,8 @@ impl LookWindow {
                 self.button("look-openwith", L::SquareArrowOutUpRight, t!("Birlikte aç").into(), false, p)
                     .on_click(cx.listener(|v, _, _, _| v.open_with())),
             )
-            .child(self.button("look-open", L::ExternalLink, run_tip, false, p).on_click(cx.listener(|v, _, window, _| {
-                v.open_file();
-                window.remove_window();
+            .child(self.button("look-open", L::ExternalLink, run_tip, false, p).on_click(cx.listener(|v, _, window, cx| {
+                v.leave(Leave::Open, window, cx);
             })))
             .when(show_reload, |d| {
                 d.child(self.button("look-reload", L::RefreshCw, t!("Yeniden yükle").into(), false, p).on_click(cx.listener(|v, _, window, cx| {
@@ -641,12 +774,7 @@ impl LookWindow {
                 v.more_open = !v.more_open;
                 cx.notify();
             })));
-        TitleBar::new()
-            .h(theme::TITLEBAR_H)
-            .bg(if overlay { hsla(0., 0., 0., 0.55) } else { p.titlebar_bg })
-            .border_color(gpui_kit::transparent_black())
-            .when(overlay, |b| b.text_color(white()))
-            .child(
+        let content =
                 h_flex()
                     .id("look-bar")
                     .flex_1()
@@ -670,8 +798,48 @@ impl LookWindow {
                             .when(self.busy, |d| d.child(Icon::new(L::LoaderCircle).size(px(14.)).flex_shrink_0()))
                             .child(div().flex_1().min_w_0().truncate().child(self.title.clone())),
                     )
-                    .child(buttons.flex_shrink_0()),
-            )
+                    .child(buttons.flex_shrink_0());
+        if overlay {
+            // The toolkit bar draws its window controls in the theme foreground. On this dark overlay that colour is
+            // near black in a light theme and the controls vanish (issue 2535). The overlay bar is drawn here instead
+            // with white controls. The content row stays the drag area and each control keeps its caption area.
+            return div()
+                .id("look-overlay-bar")
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(theme::TITLEBAR_H)
+                .pl(px(12.))
+                .bg(hsla(0., 0., 0., 0.55))
+                .text_color(white())
+                .child(
+                    content
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag)
+                        .when(cfg!(target_os = "linux"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.zoom_window() }))
+                        .when(cfg!(target_os = "macos"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.titlebar_double_click() })),
+                )
+                .when(controls, |d| {
+                    d.child(overlay_control("look-minimize", L::WindowMinimize, WindowControlArea::Min, false))
+                        .child(overlay_control(
+                            "look-maximize",
+                            if maximized { L::WindowRestore } else { L::WindowMaximize },
+                            WindowControlArea::Max,
+                            false,
+                        ))
+                        .child(overlay_control("look-close", L::WindowClose, WindowControlArea::Close, true))
+                })
+                .into_any_element();
+        }
+        TitleBar::new()
+            .on_close_window(cx.listener(|v, _, window, cx| {
+                v.close_window(window, cx);
+            }))
+            .h(theme::TITLEBAR_H)
+            .bg(p.titlebar_bg)
+            .border_color(gpui_kit::transparent_black())
+            .child(content)
+            .into_any_element()
     }
 
     fn render_more(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -749,6 +917,38 @@ impl LookWindow {
     }
 }
 
+/// One window control on the dark overlay bar: white like the title beside it (issue 2535). Windows acts on the
+/// caption area itself. Elsewhere the click does the same work the toolkit bar does.
+fn overlay_control(id: &'static str, icon: L, area: WindowControlArea, close: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .w(px(34.))
+        .h_full()
+        .flex_shrink_0()
+        .justify_center()
+        .items_center()
+        .text_color(white())
+        .hover(move |s| if close { s.bg(rgb(0xc42b1c)) } else { s.bg(hsla(0., 0., 1., 0.14)) })
+        .window_control_area(area)
+        .when(cfg!(target_os = "linux"), |d| {
+            d.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                match area {
+                    WindowControlArea::Min => window.minimize_window(),
+                    WindowControlArea::Max => window.zoom_window(),
+                    WindowControlArea::Close => window.remove_window(),
+                    WindowControlArea::Drag => {}
+                }
+            })
+        })
+        .child(Icon::new(icon).size(px(15.)))
+}
+
 /// Files shown closer together than this are a walk through the folder: the fade is not started again for each (see `fade_gen`).
 const STEPPING: Duration = Duration::from_millis(600);
 
@@ -775,7 +975,12 @@ impl Render for LookWindow {
             content
         };
         let width = f32::from(window.viewport_size().width);
-        let bar = show_bar.then(|| self.render_bar(&p, width, cx).into_any_element());
+        let maximized = window.is_maximized();
+        // the same windows the toolkit bar draws controls for: not macOS with its traffic lights and not a Linux
+        // window whose frame the window manager already draws
+        let controls = !cfg!(target_os = "macos")
+            && (!cfg!(target_os = "linux") || matches!(window.window_decorations(), Decorations::Client { .. }));
+        let bar = show_bar.then(|| self.render_bar(&p, width, maximized, controls, cx));
         let more = self.more_open.then(|| self.render_more(&p, cx).into_any_element());
         div()
             .id("look-root")
@@ -798,8 +1003,9 @@ impl Render for LookWindow {
                     if v.viewer.on_key(k, m, window, cx) {
                         cx.notify();
                     } else if k == "w" && m.control && !m.alt && !m.shift && !m.platform {
-                        // Ctrl+W closes what is being looked at, as in a browser or an image viewer (issue 2292)
-                        window.remove_window();
+                        // Ctrl+W closes what is being looked at, as in a browser or an image viewer (issue 2292); changes not saved are
+                        // asked about first (issue 1914)
+                        v.close_window(window, cx);
                     } else if k == "c" && m.control && !m.alt && !m.shift && !m.platform {
                         // Ctrl+C copies what is selected in the text the toolkit draws (Markdown, an e-mail); the toolkit's own Ctrl+C
                         // works only while that text has the keyboard focus, which this window's own focus can take back (when it comes to the
@@ -815,11 +1021,9 @@ impl Render for LookWindow {
                     return;
                 }
                 match k {
-                    "escape" | "space" => window.remove_window(),
-                    "enter" => {
-                        v.open_file();
-                        window.remove_window();
-                    }
+                    // (the editor asks about unsaved text first: see `Leave`)
+                    "escape" | "space" => v.leave(Leave::Close, window, cx),
+                    "enter" => v.leave(Leave::Open, window, cx),
                     "f11" => window.toggle_fullscreen(),
                     "f5" => v.reload(window, cx),
                     // The previous and the next item of the list the preview was opened from (issue 42: "the left and right arrow keys
@@ -829,7 +1033,7 @@ impl Render for LookWindow {
                         if v.viewer.on_key(k, m, window, cx) {
                             cx.notify();
                         } else {
-                            crate::look::app::step(matches!(k, "right" | "down"));
+                            v.leave(Leave::Step(matches!(k, "right" | "down")), window, cx);
                         }
                     }
                     _ => {}

@@ -8,6 +8,13 @@
 //!
 //! A tab in dual pane gives its two panes as `path`/`selection` (the active one) and `other_path`/`other_selection`. A tab that is not
 //! a folder (Home, the Recycle Bin, a search) has `"kind"` saying so and a `path` of `null` (a search gives the folder it searches).
+//!
+//! Each window also gives `"hwnd"`, its native window handle as a number (issue 2622: a launcher that knows the window in front could
+//! not tell which entry was that window), 0 when it could not be read. A field added later never changes the meaning of the others.
+//!
+//! `rustyfiles --state` ends with an exit code a script can tell apart: 0 the state was printed; 1 no rustyfiles answered (none
+//! runs, or it runs as administrator and the script does not); 2 rustyfiles runs and the switch is off (`{"enabled":false}` printed);
+//! 3 rustyfiles answered with an error (`{"error":...}` printed).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -104,7 +111,10 @@ pub fn json(cx: &mut App) -> String {
                 t
             })
             .collect();
-        windows.push(json!({ "active": active_window == Some(handle), "active_tab": w.active_tab_index(), "tabs": tabs }));
+        let active_tab = w.active_tab_index();
+        // (issue 2622: which entry is which window on the screen)
+        let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
+        windows.push(json!({ "active": active_window == Some(handle), "hwnd": hwnd, "active_tab": active_tab, "tabs": tabs }));
     }
     json!({ "version": 1, "windows": windows }).to_string()
 }
@@ -114,7 +124,7 @@ pub fn cli_main() -> i32 {
     match rf_win::statepipe::ask(Duration::from_secs(2)) {
         Some(text) => {
             write_out(&text);
-            0
+            exit_code(&text)
         }
         None => {
             write_out("{\"version\":1,\"error\":\"rustyfiles is not running, or Settings > Advanced > 'Let scripts read the open folders' is off\"}");
@@ -123,8 +133,31 @@ pub fn cli_main() -> i32 {
     }
 }
 
+/// The exit code of `rustyfiles --state` for the answer it printed (see the module docs): a script must not read "off" or an error as
+/// a state with no windows (issue 2622). Pure.
+fn exit_code(answer: &str) -> i32 {
+    match serde_json::from_str::<serde_json::Value>(answer) {
+        Ok(v) if v.get("error").is_some() => 3,
+        Ok(v) if v.get("enabled") == Some(&serde_json::Value::Bool(false)) => 2,
+        Ok(_) => 0,
+        Err(_) => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_exit_code_tells_a_state_from_a_switch_that_is_off_and_from_an_error() {
+        assert_eq!(super::exit_code(r#"{"version":1,"windows":[]}"#), 0);
+        assert_eq!(super::exit_code(r#"{"version":1,"enabled":false}"#), 2);
+        assert_eq!(super::exit_code(r#"{"version":1,"error":"rustyfiles did not answer"}"#), 3);
+        assert_eq!(super::exit_code("not json"), 3);
+    }
+}
+
 /// Writes a line where the caller can read it: the redirected output when there is one (`rustyfiles --state > s.json`, a pipe into a
 /// script), else the console of the terminal that started it (a windowed program has none of its own).
+#[cfg(windows)]
 pub(crate) fn write_out(text: &str) {
     use std::io::Write;
     unsafe extern "system" {
@@ -145,4 +178,12 @@ pub(crate) fn write_out(text: &str) {
     {
         let _ = writeln!(con, "{text}");
     }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn write_out(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{text}");
+    let _ = out.flush();
 }

@@ -113,6 +113,13 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock
         });
         return;
     }
+    // Windows' own file calls refuse `adb://` addresses (os error 123) and would offer local attribute boxes (issue 1677).
+    if paths.iter().any(|p| rf_win::adb::is_adb(p)) {
+        crate::status_center::start(cx, t!("Özellikler").to_string(), |_| {
+            Err(anyhow::anyhow!(t!("Properties are not shown for items on an ADB device yet.")))
+        });
+        return;
+    }
     let key = same_items(&paths);
     if let Some(open) = open_window_for(&key, locked, cx) {
         if open.update(cx, |_, window, _| window.activate_window()).is_ok() {
@@ -1099,7 +1106,10 @@ impl PropsView {
         let owner = Self::hwnd(window);
         let (tx, rx) = futures::channel::oneshot::channel();
         rf_win::sta::run(move |_| {
+            #[cfg(windows)]
             let _ = rf_win::shell::open_with_dialog(windows::Win32::Foundation::HWND(owner as *mut _), &p);
+            #[cfg(not(windows))]
+            let _ = rf_win::shell::open_with_dialog(owner, &p);
             let _ = tx.send(rf_win::fileinfo::opens_with(&p));
         });
         cx.spawn(async move |this, cx| {
@@ -1120,7 +1130,11 @@ impl PropsView {
         let owner = Self::hwnd(window);
         let (tx, rx) = futures::channel::oneshot::channel();
         rf_win::sta::run(move |_| {
-            let _ = tx.send(rf_win::folder_custom::pick_icon(windows::Win32::Foundation::HWND(owner as *mut _), &start.0, start.1));
+            #[cfg(windows)]
+            let res = rf_win::folder_custom::pick_icon(windows::Win32::Foundation::HWND(owner as *mut _), &start.0, start.1);
+            #[cfg(not(windows))]
+            let res = rf_win::folder_custom::pick_icon(owner, &start.0, start.1);
+            let _ = tx.send(res);
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Some((file, index))) = rx.await {
@@ -1436,6 +1450,15 @@ impl PropsView {
                     .on_click(move |_, _, _| {
                         // cleanmgr runs as the user; only its "system files" button asks for more
                         let _ = std::process::Command::new("cleanmgr.exe").arg(format!("/d{letter}")).spawn();
+                    })
+                    .into_any_element(),
+            );
+            // (issue 2142: the drive's fragmentation and its optimizing were only in a separate Windows tool, found by hand; Windows'
+            // Optimize Drives shows both for every drive and runs as the user, asking for an administrator only to optimize)
+            out.push(
+                link_button(p, "optimize", L::Gauge, t!("Sürücüyü iyileştir ve birleştir…"))
+                    .on_click(move |_, _, _| {
+                        let _ = std::process::Command::new("dfrgui.exe").spawn();
                     })
                     .into_any_element(),
             );
@@ -2100,9 +2123,12 @@ fn walk(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
             let p = e.path();
             if ft.is_dir() {
                 // a junction is a directory with a reparse point
-                use std::os::windows::fs::MetadataExt;
-                if e.metadata().is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
-                    continue;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if e.metadata().is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
+                        continue;
+                    }
                 }
                 stack.push(p.clone());
             }

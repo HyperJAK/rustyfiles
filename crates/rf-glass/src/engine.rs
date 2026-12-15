@@ -1776,9 +1776,23 @@ impl Engine {
             log::info!("glass: a capture session will be tried again in {} s, and every {} s after the first minutes", super::retry::PAUSES[0].as_secs(), super::retry::LAST_PAUSE.as_secs());
         }
         self.mons.clear();
+        // (issue 2513: the setting asks for windows that screen capture sees: no window is hidden, the glass falls back instead)
+        if super::stays_in_capture() {
+            self.keep_in_capture();
+            return;
+        }
         let keys: Vec<isize> = self.wins.keys().copied().collect();
         for k in keys {
             if let Err(e) = super::set_affinity(k, true) {
+                // (issue 2336: a short-lived window, a preview or a menu, destroyed after its attach and before the next look: it
+                // is gone, not falling back, and was logged as a warning for every one of them; dropped as `measure_all` drops it)
+                if !unsafe { IsWindow(Some(hwnd_of(k))) }.as_bool() {
+                    log::debug!("glass: window {k:#x} was gone before its capture exclusion");
+                    self.wins.remove(&k);
+                    self.excl.detach(k);
+                    super::forget(k);
+                    continue;
+                }
                 self.fail_window(k, &format!("the window cannot be excluded from screen capture: {e}"));
             }
         }
@@ -1787,6 +1801,18 @@ impl Engine {
         }
         if self.reveal.is_none() {
             self.reveal = AffinityReveal::start();
+        }
+    }
+
+    /// Desktop Duplication while the setting keeps the windows visible to capture (issue 2513): every window with glass falls back to
+    /// its plain backdrop and no window of ours carries the exclusion.
+    fn keep_in_capture(&mut self) {
+        let keys: Vec<isize> = self.wins.keys().copied().collect();
+        for k in keys {
+            self.fail_window(k, super::KEPT_IN_CAPTURE);
+        }
+        for h in super::extras_snapshot() {
+            super::clear_affinity(h);
         }
     }
 
@@ -1902,6 +1928,10 @@ impl Engine {
             return false;
         }
         let now = Instant::now();
+        // (issue 2513: the setting was turned on while the windows were hidden from capture)
+        if self.mode == CaptureMode::Affinity && super::stays_in_capture() && !self.wins.is_empty() {
+            self.keep_in_capture();
+        }
         if self.mode == CaptureMode::Affinity && self.session_retry.is_some() {
             self.try_session_again(now);
         }

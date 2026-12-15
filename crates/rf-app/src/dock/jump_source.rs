@@ -29,12 +29,18 @@ pub struct JumpApp {
     pub aumid: Option<String>,
     /// The program, when the app has one on disk.
     pub exe: Option<PathBuf>,
+    /// The shortcut a pinned app is started by: its AppUserModelID names the jump list, also while the app runs (issue 860).
+    pub link: Option<PathBuf>,
 }
 
 impl JumpApp {
     pub fn of(app: &DockApp) -> JumpApp {
         let (aumid, exe) = rf_win::dock::model::jump_identity(app);
-        JumpApp { key: app.key.clone(), name: app.name.clone(), pinned: app.pinned, aumid, exe }
+        let link = match &app.launch {
+            Some(rf_win::dock::Launch::Link(p)) if app.pinned => Some(p.clone()),
+            _ => None,
+        };
+        JumpApp { key: app.key.clone(), name: app.name.clone(), pinned: app.pinned, aumid, exe, link }
     }
 }
 
@@ -79,7 +85,15 @@ pub struct Section {
 /// The jump list of an app, in the order the menu shows it. Empty when the app has none (or nothing reads them yet). Blocks: a worker
 /// thread only.
 pub fn sections(app: &JumpApp) -> Vec<Section> {
-    let key = app_key(app);
+    let mut key = app_key(app);
+    // (issue 860: a pinned app's key is its pin's id while it is not running, and its window's id or program once it runs. Excel's
+    // window names no id, so the program's list was read, which has nothing, and the pinned and recent files went away as soon as a
+    // window was open. The shortcut's id is the pin's, running or not.)
+    if key.aumid.is_none()
+        && let Some(id) = app.link.as_deref().and_then(rf_win::dock::pins::link_aumid)
+    {
+        key.aumid = Some(id);
+    }
     if key.is_empty() {
         return Vec::new();
     }
@@ -181,7 +195,7 @@ mod tests {
 
     #[test]
     fn an_app_with_nothing_to_go_by_has_no_jump_list_and_a_strange_action_runs_nothing() {
-        let a = JumpApp { key: "pid:42".into(), name: "x".into(), pinned: false, aumid: None, exe: None };
+        let a = JumpApp { key: "pid:42".into(), name: "x".into(), pinned: false, aumid: None, exe: None, link: None };
         assert!(app_key(&a).is_empty());
         assert!(sections(&a).is_empty());
         assert!(run(&a, &Action("anything".into())).is_err());
@@ -191,20 +205,20 @@ mod tests {
     #[test]
     fn the_dock_s_key_becomes_the_reader_s_identity() {
         // an explicit AppUserModelID is the key itself
-        let k = app_key(&JumpApp { key: "microsoft.visualstudiocode".into(), name: "x".into(), pinned: false, aumid: None, exe: Some(PathBuf::from(r"C:\a\Code.exe")) });
+        let k = app_key(&JumpApp { key: "microsoft.visualstudiocode".into(), name: "x".into(), pinned: false, aumid: None, exe: Some(PathBuf::from(r"C:\a\Code.exe")), link: None });
         assert_eq!((k.aumid.as_deref(), k.exe), (Some("microsoft.visualstudiocode"), Some(PathBuf::from(r"C:\a\Code.exe"))));
         // a path key is the program; the program's own spelling wins when it is known
-        let k = app_key(&JumpApp { key: r"c:\a\code.exe".into(), name: "x".into(), pinned: false, aumid: None, exe: Some(PathBuf::from(r"C:\a\Code.exe")) });
+        let k = app_key(&JumpApp { key: r"c:\a\code.exe".into(), name: "x".into(), pinned: false, aumid: None, exe: Some(PathBuf::from(r"C:\a\Code.exe")), link: None });
         assert_eq!((k.aumid, k.exe), (None, Some(PathBuf::from(r"C:\a\Code.exe"))));
-        let k = app_key(&JumpApp { key: r"c:\a\code.exe".into(), name: "x".into(), pinned: false, aumid: None, exe: None });
+        let k = app_key(&JumpApp { key: r"c:\a\code.exe".into(), name: "x".into(), pinned: false, aumid: None, exe: None, link: None });
         assert_eq!(k.exe, Some(PathBuf::from(r"c:\a\code.exe")));
         // a packaged app's id as the launcher has it
-        let k = app_key(&JumpApp { key: "microsoft.paint_8wekyb3d8bbwe!app".into(), name: "x".into(), pinned: false, aumid: Some("Microsoft.Paint_8wekyb3d8bbwe!App".into()), exe: None });
+        let k = app_key(&JumpApp { key: "microsoft.paint_8wekyb3d8bbwe!app".into(), name: "x".into(), pinned: false, aumid: Some("Microsoft.Paint_8wekyb3d8bbwe!App".into()), exe: None, link: None });
         assert_eq!(k.aumid.as_deref(), Some("Microsoft.Paint_8wekyb3d8bbwe!App"));
     }
 
     fn named(name: &str, pinned: bool) -> JumpApp {
-        JumpApp { key: "k".into(), name: name.into(), pinned, aumid: None, exe: None }
+        JumpApp { key: "k".into(), name: name.into(), pinned, aumid: None, exe: None, link: None }
     }
 
     #[test]

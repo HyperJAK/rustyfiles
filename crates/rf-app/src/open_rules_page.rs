@@ -147,6 +147,7 @@ fn delete_dialog(ix: usize, window: &mut Window, cx: &mut App) {
 pub(crate) fn follow_file() {
     if let Some(s) = Settings::load_readonly() {
         rf_win::openrules::set_open_alone(s.open_packaged_alone);
+        rf_win::openrules::set_open_marked_alone(s.open_marked_alone);
         rf_win::openrules::set(s.open_rules);
     }
 }
@@ -280,6 +281,18 @@ pub fn page(p: &Palette, s: &Settings) -> Vec<AnyElement> {
             settings::update(cx, |s| s.open_packaged_alone = !s.open_packaged_alone);
         }),
     ));
+    // (issue 2128: the question for downloaded pictures without giving up Previous and Next for all the others)
+    if !s.open_packaged_alone {
+        out.push(card(
+            p,
+            L::Image,
+            t!("İndirilmiş dosyalar yalnız açılsın"),
+            Some(t!("İnternetten indirilmiş bir dosya ya da Windows'un İnternet bölgesine koyduğu bir paylaşımdaki dosya (IP adresiyle açılan bir NAS gibi) uygulamaya tek başına gider: \"Bu güvenilir bir kaynaktan mı?\" sorusu gelmez, Önceki ve Sonraki o dosyada kalır. Diğer dosyalar klasörde gezinmeye devam eder.")),
+            switch(("or-marked-alone", 0usize), p, s.open_marked_alone, |_, cx| {
+                settings::update(cx, |s| s.open_marked_alone = !s.open_marked_alone);
+            }),
+        ));
+    }
     if s.open_rules.is_empty() {
         out.push(
             shell(p)

@@ -63,14 +63,16 @@ pub struct OpState {
     collapsed: bool,
     /// Names that already exist, waiting for an answer.
     question: Option<Question>,
+    /// The window that issued a paste, even if focus moved while reading the clipboard (issue 1814).
+    paste_window: Option<AnyWindowHandle>,
     /// A folder the finished card offers to open.
     open_dest: Option<std::path::PathBuf>,
     /// What the undo stack's top must hold for this operation to be undone from its card: a path it made.
     undo_mark: Option<Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
 }
 
-/// A question from the copy engine, kept here so every window's strip or card can ask it, not
-/// only the dialog in the window the copy began in. Whoever answers first takes the reply.
+/// A question from the copy engine. The strip, card, or dialog can answer it.
+/// Whoever answers first takes the reply.
 #[derive(Clone)]
 pub struct Question {
     count: usize,
@@ -108,6 +110,7 @@ impl OpState {
             dismissed: false,
             collapsed: false,
             question: None,
+            paste_window: None,
             open_dest: None,
             undo_mark: None,
         }
@@ -355,9 +358,10 @@ impl Ops {
 
     /// The operations as the strip and the cards see them, oldest first: the running ones, the
     /// ones that ended lately and the failures nobody has looked at.
-    pub(crate) fn views(&self) -> Vec<OpView> {
+    fn views(&self, visible: impl Fn(&OpState) -> bool) -> Vec<OpView> {
         self.ops
             .iter()
+            .filter(|op| visible(op))
             .filter(|o| match &o.phase {
                 OpPhase::Running => true,
                 OpPhase::Failed(_) => !o.dismissed,
@@ -365,6 +369,12 @@ impl Ops {
             })
             .map(OpState::view)
             .collect()
+    }
+
+    /// [`Self::views`] for the strip and the cards of `window`: a paste shows only in the window it was made in (issue 1814: it
+    /// showed at the bottom of every open window), or everywhere once that window is closed.
+    pub(crate) fn views_for(&self, window: AnyWindowHandle, windows: &[AnyWindowHandle]) -> Vec<OpView> {
+        self.views(|op| op.paste_window.is_none_or(|owner| owner == window || !windows.contains(&owner)))
     }
 
     // The state changes below take no window or context so they can be tested; the methods after
@@ -621,18 +631,34 @@ pub fn start_with_id(
     work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
     on_done: Option<OnDone>,
 ) -> u64 {
+    start_tracked(cx, title, work, on_done, None)
+}
+
+fn start_tracked(
+    cx: &mut App,
+    title: String,
+    work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
+    on_done: Option<OnDone>,
+    paste_window: Option<AnyWindowHandle>,
+) -> u64 {
     let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return 0 };
     let cancel = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let bytes = Arc::new(ByteProgress::default());
     // questions about the operation go to the window it was started from
     let origin = cx.active_window();
+    let target = move |cx: &App| match paste_window {
+        Some(window) => paste_prompt_window(window, cx),
+        None => origin.or_else(|| cx.active_window()).or_else(|| cx.windows().first().copied()),
+    };
     let (tx, mut rx) = mpsc::unbounded::<Ev>();
     let (id, tick) = entity.update(cx, |ops, cx| {
         let id = ops.next;
         ops.next += 1;
         ops.drop_old(cx);
-        ops.ops.push(OpState::new(id, title, cancel.clone(), paused.clone(), bytes.clone()));
+        let mut op = OpState::new(id, title, cancel.clone(), paused.clone(), bytes.clone());
+        op.paste_window = paste_window;
+        ops.ops.push(op);
         let tick = ops.began();
         // ring pictures an earlier colour left behind are given back to the toolkit now and then (see `transfer_view::release_retired`)
         crate::transfer_view::release_retired(cx);
@@ -723,7 +749,7 @@ pub fn start_with_id(
                         match e {
                             Ev::Ask(list, reply) => {
                                 op.current = Some(t!("Hedefte aynı adlı öğeler var").to_string());
-                                // shared with the dialog: the strip or card of any window can answer too, the first answer wins
+                                // shared with the dialog: the strip or card can answer too, the first answer wins
                                 let reply = std::rc::Rc::new(std::cell::RefCell::new(Some(reply)));
                                 op.question = Some(Question { count: list.len(), list: list.clone(), reply: reply.clone() });
                                 asks.push((list, reply));
@@ -779,7 +805,7 @@ pub fn start_with_id(
                 cx.notify();
             });
             for (items, held, reply) in helds {
-                let Some(w) = cx.update(|cx| origin.or_else(|| cx.active_window()).or_else(|| cx.windows().first().copied())) else {
+                let Some(w) = cx.update(|cx| target(cx)) else {
                     let _ = reply.send(false);
                     continue;
                 };
@@ -795,17 +821,20 @@ pub fn start_with_id(
             }
             for (list, reply) in asks {
                 cx.update(|cx| {
-                    let mode = cx.global::<crate::settings::Settings>().transfer_progress;
+                    let settings = cx.global::<crate::settings::Settings>();
+                    let (mode, always) = (settings.transfer_progress, settings.conflicts_in_dialog);
                     // Only a browser window draws the strip or the card. Work started on the
                     // desktop would wait for an answer on a surface that is not there. It
                     // asks in the dialog instead. The dialog goes to a browser window when
                     // one is open and otherwise to the window the work started from.
                     let browsers = crate::workspace::browser_windows(cx);
-                    let asking = origin
+                    // (a paste asks in the window it was made in, not the one in front when the clipboard was read: issue 1814)
+                    let from = paste_window.filter(|w| cx.windows().contains(w)).or(origin);
+                    let asking = from
                         .filter(|o| browsers.iter().any(|b| b.window_id() == o.window_id()))
-                        .or_else(|| origin.is_none().then(|| browsers.first().copied()).flatten());
-                    if crate::transfer_view::question_in_dialog(mode, asking.is_some()) {
-                        crate::conflict_dialog::show_shared(list, reply, asking.or_else(|| browsers.first().copied()).or(origin), cx);
+                        .or_else(|| from.is_none().then(|| browsers.first().copied()).flatten());
+                    if crate::transfer_view::question_in_dialog(mode, asking.is_some(), always) {
+                        crate::conflict_dialog::show_shared(list, reply, asking.or_else(|| browsers.first().copied()).or(from), cx);
                     } else if let Some(w) = asking {
                         // the question is on the strip or the card of that window: it comes forward as the dialog would have brought it
                         let _ = w.update(cx, |_, window, _| window.activate_window());
@@ -894,7 +923,23 @@ pub fn transfer(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, 
 /// Like [`transfer`], then `after` on the UI thread with the items that arrived at the top of
 /// `dest` (new copies, merged folders), e.g. to select them.
 pub fn transfer_then(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
-    transfer_inner(cx, kind, sources, dest, true, Some(Box::new(after)));
+    transfer_inner(cx, kind, sources, dest, true, Some(Box::new(after)), None);
+}
+
+pub(crate) fn transfer_paste(
+    cx: &mut App,
+    window: AnyWindowHandle,
+    kind: Transfer,
+    sources: Vec<std::path::PathBuf>,
+    dest: std::path::PathBuf,
+    after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static,
+) {
+    transfer_inner(cx, kind, sources, dest, true, Some(Box::new(after)), Some(window));
+}
+
+fn paste_prompt_window(origin: AnyWindowHandle, cx: &App) -> Option<AnyWindowHandle> {
+    let windows = cx.windows();
+    Some(origin).filter(|window| windows.contains(window)).or_else(|| cx.active_window()).or_else(|| windows.first().copied())
 }
 
 /// Pastes the clipboard's VIRTUAL files into `dest`: files that exist only in the program that copied them, which hands their bytes
@@ -905,6 +950,15 @@ pub fn transfer_then(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathB
 /// Names already in the folder are asked about first, as Explorer asks (issue 673: files copied in a Remote Desktop window were
 /// pasted as "test (2).txt" where Explorer offers to replace them): replace, skip, keep both, or cancel the paste.
 pub fn paste_virtual(cx: &mut App, dest: std::path::PathBuf, after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
+    paste_virtual_with_owner(cx, None, dest, after);
+}
+
+pub(crate) fn paste_virtual_with_owner(
+    cx: &mut App,
+    paste_window: Option<AnyWindowHandle>,
+    dest: std::path::PathBuf,
+    after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static,
+) {
     if crate::archive_view::split(&dest).is_some() {
         return;
     }
@@ -920,7 +974,10 @@ pub fn paste_virtual(cx: &mut App, dest: std::path::PathBuf, after: impl FnOnce(
             Some(rf_win::vfiles::Clash::KeepBoth)
         } else {
             let asked = cx.update(|cx| {
-                let window = cx.active_window()?;
+                let window = match paste_window {
+                    Some(origin) => paste_prompt_window(origin, cx),
+                    None => cx.active_window(),
+                }?;
                 window
                     .update(cx, |_, window, cx| {
                         let message = if clashes.len() == 1 {
@@ -950,18 +1007,24 @@ pub fn paste_virtual(cx: &mut App, dest: std::path::PathBuf, after: impl FnOnce(
             }
         };
         if let Some(clash) = choice {
-            cx.update(|cx| paste_virtual_as(cx, dest, clash, after));
+            cx.update(|cx| paste_virtual_as(cx, paste_window, dest, clash, after));
         }
     })
     .detach();
 }
 
-fn paste_virtual_as(cx: &mut App, dest: std::path::PathBuf, clash: rf_win::vfiles::Clash, after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
+fn paste_virtual_as(
+    cx: &mut App,
+    paste_window: Option<AnyWindowHandle>,
+    dest: std::path::PathBuf,
+    clash: rf_win::vfiles::Clash,
+    after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static,
+) {
     let title = format!("{}: {}", t!("Yapıştırılıyor"), short(&dest));
     let unread = t!("Kaynaktan okunamadı").to_string();
     let arrived = Arc::new(std::sync::Mutex::new(Vec::new()));
     let out = arrived.clone();
-    start_with(
+    start_tracked(
         cx,
         title,
         move |t| {
@@ -989,6 +1052,7 @@ fn paste_virtual_as(cx: &mut App, dest: std::path::PathBuf, clash: rf_win::vfile
             let list = std::mem::take(&mut *arrived.lock().unwrap());
             after(list, cx)
         })),
+        paste_window,
     );
 }
 
@@ -1038,7 +1102,7 @@ pub fn still_arriving(item: &std::path::Path) -> bool {
 }
 
 pub fn transfer_ex(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, record: bool) {
-    transfer_inner(cx, kind, sources, dest, record, None);
+    transfer_inner(cx, kind, sources, dest, record, None, None);
 }
 
 #[allow(clippy::type_complexity)]
@@ -1049,16 +1113,17 @@ fn transfer_inner(
     dest: std::path::PathBuf,
     record: bool,
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
+    paste_window: Option<AnyWindowHandle>,
 ) {
     // a move takes the folders away: nothing of ours may hold one under them first (issue 1236; see `delete_ex`)
     if kind == Transfer::Move {
         cx.defer(move |cx| {
             crate::workspace::release_paths(&sources, cx);
-            transfer_now(cx, kind, sources, dest, record, after);
+            transfer_now(cx, kind, sources, dest, record, after, paste_window);
         });
         return;
     }
-    transfer_now(cx, kind, sources, dest, record, after);
+    transfer_now(cx, kind, sources, dest, record, after, paste_window);
 }
 
 fn transfer_now(
@@ -1068,10 +1133,15 @@ fn transfer_now(
     dest: std::path::PathBuf,
     record: bool,
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
+    paste_window: Option<AnyWindowHandle>,
 ) {
     // into a folder inside an archive: add to the archive (copy semantics; RAR/ISO refuse)
     if let Some((archive, inner)) = crate::archive_view::split(&dest) {
         crate::archive_view::add_into(cx, archive, inner, sources);
+        return;
+    }
+    if rf_win::adb::is_adb(&dest) {
+        crate::shell_view::adb_read_only_notice(cx);
         return;
     }
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
@@ -1086,7 +1156,7 @@ fn transfer_now(
             }
             reread(cx);
         });
-        start_with(
+        start_tracked(
             cx,
             title,
             move |_| {
@@ -1100,6 +1170,7 @@ fn transfer_now(
                 Ok(true)
             },
             Some(on_done),
+            paste_window,
         );
         return;
     }
@@ -1135,7 +1206,7 @@ fn transfer_now(
     let mark = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
     let marker = mark.clone();
     let listed = sources.clone();
-    let id = start_with_id(cx, title, move |t| {
+    let id = start_tracked(cx, title, move |t| {
         let _arriving = Arriving::bringing(&dest, &sources);
         noted.note(kind, &sources, &dest);
         t.set_verify(verify);
@@ -1168,7 +1239,7 @@ fn transfer_now(
             crate::undo::push(crate::undo::UndoOp::Transferred { kind, pairs });
         }
         r
-    }, Some(on_done));
+    }, Some(on_done), paste_window);
     set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
     set_names(cx, id, &listed);
 }
@@ -1353,6 +1424,10 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui_kit::Window,
 
 /// Carries a cut-off job on in the Status Center, with its original plan.
 pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
+    // (issue 2498: one resume per job; the next question must not offer it again while this one starts)
+    if !rf_win::fastcopy::claim(&job.journal) {
+        return;
+    }
     let verb = match job.kind {
         Transfer::Copy => t!("Kopyalanıyor"),
         Transfer::Move => t!("Taşınıyor"),
@@ -1364,7 +1439,9 @@ pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     start_with(cx, title, move |t| {
         noted.note(job.kind, &job.sources, &job.dest);
         t.limit.store(limit, Ordering::Relaxed);
-        rf_win::fastcopy::resume(&job.journal, t)
+        let r = rf_win::fastcopy::resume(&job.journal, t);
+        rf_win::fastcopy::unclaim(&job.journal);
+        r
     }, Some(on_done));
 }
 
@@ -1603,8 +1680,48 @@ pub fn compress_level(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std:
 /// number. The files run a few at a time; one that cannot be read is named when the work ends, and the others are still made.
 pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
     let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&sources), format.label());
+    convert_pictures_of(cx, title, move || Ok(sources), format, options);
+}
+
+/// [`convert_pictures`] for the pictures right inside each of `folders` (not in their subfolders), each written next to itself
+/// (issue 1151: a right click on a folder converts its pictures). The folders are read in the work, off the interface's thread.
+pub fn convert_folder_pictures(cx: &mut App, folders: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
+    let title = format!("{} {} → {}", t!("Dönüştürülüyor:"), named(&folders), format.label());
+    convert_pictures_of(
+        cx,
+        title,
+        move || {
+            let mut files = Vec::new();
+            for dir in &folders {
+                for e in std::fs::read_dir(dir)?.flatten() {
+                    if e.file_type().is_ok_and(|t| t.is_file()) {
+                        files.push(e.path());
+                    }
+                }
+            }
+            files.sort();
+            let pictures = rf_convert::pictures_to_convert(&files, format);
+            if pictures.is_empty() {
+                anyhow::bail!("{}", t!("Klasörde dönüştürülecek resim yok."));
+            }
+            Ok(pictures)
+        },
+        format,
+        options,
+    );
+}
+
+/// The work of [`convert_pictures`], with the files to convert found by `sources` once the work has begun.
+fn convert_pictures_of(
+    cx: &mut App,
+    title: String,
+    sources: impl FnOnce() -> anyhow::Result<Vec<std::path::PathBuf>> + Send + 'static,
+    format: rf_convert::PictureFormat,
+    options: rf_convert::PictureOptions,
+) {
     let (reread, noted) = reread_after();
     start_with(cx, title, move |t| {
+        let sources = sources()?;
         noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         let convert = |source: &std::path::Path| crate::convert_cli::menu_picture(source, format, &options);
@@ -1784,7 +1901,7 @@ pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf
 
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 fn is_shell_name(p: &std::path::Path) -> bool {
-    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_ftp(p)
+    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
 }
 
 /// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.
@@ -2450,11 +2567,11 @@ mod tests {
         seen.dismissed = true;
         let running = op(5, "running", OpPhase::Running, 1, 3);
         o.ops = vec![old, recent, failed, seen, running];
-        let ids: Vec<u64> = o.views().iter().map(|v| v.id).collect();
+        let ids: Vec<u64> = o.views(|_| true).iter().map(|v| v.id).collect();
         assert_eq!(ids, [2, 3, 5]);
         // the real thing the button calls
         o.dismissed(3);
-        assert_eq!(o.views().iter().map(|v| v.id).collect::<Vec<_>>(), [2, 5]);
+        assert_eq!(o.views(|_| true).iter().map(|v| v.id).collect::<Vec<_>>(), [2, 5]);
     }
 
     type Replies = std::sync::mpsc::Receiver<Option<Vec<Resolve>>>;
@@ -2749,7 +2866,8 @@ impl Render for ScView {
         v_flex()
             .size_full()
             // (the Acrylic window is the surface; a Windows without it gets the plain fill)
-            .when(self.explorer_style, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
+            // (issue 1443: on Windows 10 the opaque window keeps square corners, so a rounded card left them white)
+            .when(self.explorer_style, |d| d.when(rf_win::osver::is_win11(), |d| d.rounded(theme::RADIUS)).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
             .when(!self.explorer_style, |d| {
                 let fill = match &self.glass {
                     Some(g) => Some(crate::glass_watch::panel_fill(p.dark, g.fallback())),
@@ -2760,6 +2878,7 @@ impl Render for ScView {
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             .text_color(p.text)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {

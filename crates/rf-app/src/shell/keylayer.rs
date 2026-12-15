@@ -28,7 +28,7 @@
 //! service over a fake feed. The real [`GpuiActions`] is exercised only in a live run.
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::StreamExt as _;
@@ -64,8 +64,9 @@ pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
     win_key && mode == Some(ShellMode::Shell)
 }
 
-fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>) -> bool {
-    fullscreen && mode != Some(ShellMode::Shell)
+/// `ours_anyway`: the setting that asks for our switcher over a full-screen program too (issue 1485).
+fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>, ours_anyway: bool) -> bool {
+    fullscreen && mode != Some(ShellMode::Shell) && !ours_anyway
 }
 
 /// The one line the host writes when the layer is ready (or its state changed): what each key now does. Never names a key code.
@@ -112,6 +113,11 @@ pub trait Actions {
     /// Win+Tab with no Explorer: our window switcher, open until a window is chosen (Explorer's Task View is not there). False when
     /// it could not be opened.
     fn open_task_view(&mut self) -> bool;
+    /// Win+A with no Explorer: our control centre, as a click on the network symbol (issue 2736). False when no Dock runs or the
+    /// Dock's own control centre is switched off.
+    fn open_quick_settings(&mut self) -> bool;
+    /// Win+N with no Explorer: our notification panel, as a click on the bell (issue 2736). False as for Win+A.
+    fn open_notifications(&mut self) -> bool;
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
@@ -231,6 +237,25 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("win+tab: the window switcher");
             } else {
                 a.log("win+tab: the window switcher could not be opened");
+            }
+        }
+        // (issue 2736: with no Explorer Win+A and Win+N did nothing; the Dock's own panels answer them)
+        Posted::WinCombo(Combo::QuickSettings) => {
+            if log_only {
+                a.log("win+a: would open the control centre (log only)");
+            } else if a.open_quick_settings() {
+                a.log("win+a: the control centre");
+            } else {
+                a.log("win+a: no control centre of the Dock to open");
+            }
+        }
+        Posted::WinCombo(Combo::Notifications) => {
+            if log_only {
+                a.log("win+n: would open the notifications (log only)");
+            } else if a.open_notifications() {
+                a.log("win+n: the notifications");
+            } else {
+                a.log("win+n: no notification panel of the Dock to open");
             }
         }
         Posted::WinCombo(Combo::Search) => {
@@ -369,6 +394,14 @@ impl Actions for GpuiActions<'_> {
         crate::shell::switcher::open_preview(self.cx)
     }
 
+    fn open_quick_settings(&mut self) -> bool {
+        crate::dock::open_quick_settings(self.cx)
+    }
+
+    fn open_notifications(&mut self) -> bool {
+        crate::dock::open_notifications(self.cx)
+    }
+
     fn open_windows_settings(&mut self) {
         // (as the Start menu's Settings: lets Settings come to the front, opens on a thread of its own)
         crate::dock::panel_parts::open_uri("ms-settings:");
@@ -425,23 +458,39 @@ impl Actions for GpuiActions<'_> {
 /// of its own (it enumerates every window and asks each to minimize or restore, without waiting).
 pub(crate) fn toggle_show_desktop() {
     use rf_win::desktop::showdesktop::{Driver, SystemOps};
-    static DRIVER: parking_lot::Mutex<Option<Driver<SystemOps>>> = parking_lot::Mutex::new(None);
-    let spawned = std::thread::Builder::new().name("rf-show-desktop".into()).spawn(|| {
-        // Over Explorer's own desktop (no cover of ours): Explorer's Show Desktop. Ours minimizes the windows that have a minimize box
-        // and then raises OUR desktop above the rest; without our desktop there was nothing to raise, so a program with no minimize
-        // box (a game launcher drawing its own frame) stayed in front (issue 1811). Explorer's puts its desktop above those too.
-        let driver_busy = DRIVER.lock().as_ref().is_some_and(|d| d.showing());
-        if !driver_busy && !rf_win::desktop::cover::has_covers() && rf_win::desktop::showdesktop::explorer_running() {
-            match rf_win::desktop::showdesktop::explorer_toggle_desktop() {
-                Ok(()) => return,
-                Err(e) => log::info!("show desktop: Explorer's did not answer ({e}), ours instead"),
+    static QUEUE: OnceLock<Option<std::sync::mpsc::Sender<()>>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("rf-show-desktop".into()).spawn(move || {
+            let mut driver = Driver::new(SystemOps);
+            while rx.recv().is_ok() {
+                toggle_show_desktop_once(&mut driver);
+            }
+        });
+        match spawned {
+            Ok(_) => Some(tx),
+            Err(e) => {
+                log::warn!("win+d: the worker did not start: {e}");
+                None
             }
         }
-        DRIVER.lock().get_or_insert_with(|| Driver::new(SystemOps)).toggle_show_desktop();
     });
-    if let Err(e) = spawned {
-        log::warn!("win+d: the thread did not start: {e}");
+    if queue.as_ref().is_some_and(|tx| tx.send(()).is_err()) {
+        log::warn!("win+d: the worker stopped before handling the request");
     }
+}
+
+fn toggle_show_desktop_once(driver: &mut rf_win::desktop::showdesktop::Driver<rf_win::desktop::showdesktop::SystemOps>) {
+    // Keep toggles on one worker: Explorer's operation and ours both invert desktop state, so overlapping requests can undo each
+    // other out of order (issue 1811).
+    let driver_busy = driver.showing();
+    if !driver_busy && !rf_win::desktop::cover::has_covers() && rf_win::desktop::showdesktop::explorer_running() {
+        match rf_win::desktop::showdesktop::explorer_toggle_desktop() {
+            Ok(()) => return,
+            Err(e) => log::info!("show desktop: Explorer's did not answer ({e}), ours instead"),
+        }
+    }
+    driver.toggle_show_desktop();
 }
 
 struct KeysHost {
@@ -635,7 +684,8 @@ fn beat_once(cx: &mut App) -> bool {
     if !cx.has_global::<KeysHost>() {
         return false;
     }
-    let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current());
+    let ours_anyway = cx.try_global::<Settings>().is_some_and(|s| s.dock_switcher_over_fullscreen);
+    let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current(), ours_anyway);
     if matches!(cx.global_mut::<KeysHost>().service.heartbeat(fullscreen), Beat::GaveUp) {
         log::debug!("keys: the layer has given up");
     }
@@ -699,6 +749,8 @@ mod tests {
         run_works: bool,
         quick_searches: u32,
         task_views: u32,
+        /// Win+A, Win+N (issue 2736).
+        panels: Vec<&'static str>,
         snips: u32,
         input_panels: Vec<View>,
         layouts: u32,
@@ -737,6 +789,14 @@ mod tests {
         }
         fn open_task_view(&mut self) -> bool {
             self.task_views += 1;
+            true
+        }
+        fn open_quick_settings(&mut self) -> bool {
+            self.panels.push("quick settings");
+            true
+        }
+        fn open_notifications(&mut self) -> bool {
+            self.panels.push("notifications");
             true
         }
 
@@ -1039,6 +1099,20 @@ mod tests {
     }
 
     #[test]
+    fn win_a_and_win_n_open_the_docks_panels_and_nothing_in_log_only_mode() {
+        // (issue 2736: with no Explorer nothing answered them)
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::QuickSettings), true, &shared(), &mut f);
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), true, &shared(), &mut f);
+        assert!(f.panels.is_empty());
+        handle(Posted::WinCombo(rf_win::winkey::Combo::QuickSettings), false, &shared(), &mut f);
+        assert_eq!(f.lines.last().unwrap(), "win+a: the control centre");
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), false, &shared(), &mut f);
+        assert_eq!(f.lines.last().unwrap(), "win+n: the notifications");
+        assert_eq!(f.panels, ["quick settings", "notifications"]);
+    }
+
+    #[test]
     fn win_s_opens_the_docks_search_and_says_so() {
         let mut f = Fake::default();
         handle(Posted::WinCombo(rf_win::winkey::Combo::Search), false, &shared(), &mut f);
@@ -1072,10 +1146,12 @@ mod tests {
     #[test]
     fn a_full_screen_program_keeps_alt_tab_for_windows_only_while_explorer_is_there() {
         use rf_win::shellhost::ShellMode::{Beside, Shell};
-        assert!(windows_switcher_takes_full_screen(true, Some(Beside)), "Explorer's switcher takes a game out of full screen");
-        assert!(windows_switcher_takes_full_screen(true, None), "the host has not looked yet: left to Windows, as before");
-        assert!(!windows_switcher_takes_full_screen(true, Some(Shell)), "as the shell nothing else answers Alt+Tab: ours opens");
-        assert!(!windows_switcher_takes_full_screen(false, Some(Beside)) && !windows_switcher_takes_full_screen(false, Some(Shell)));
+        assert!(windows_switcher_takes_full_screen(true, Some(Beside), false), "Explorer's switcher takes a game out of full screen");
+        assert!(windows_switcher_takes_full_screen(true, None, false), "the host has not looked yet: left to Windows, as before");
+        assert!(!windows_switcher_takes_full_screen(true, Some(Shell), false), "as the shell nothing else answers Alt+Tab: ours opens");
+        assert!(!windows_switcher_takes_full_screen(false, Some(Beside), false) && !windows_switcher_takes_full_screen(false, Some(Shell), false));
+        // issue 1485: the setting asks for ours over a full-screen program too
+        assert!(!windows_switcher_takes_full_screen(true, Some(Beside), true) && !windows_switcher_takes_full_screen(true, None, true));
     }
 
     #[test]

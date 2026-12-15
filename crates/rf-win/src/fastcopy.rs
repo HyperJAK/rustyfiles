@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Storage::FileSystem::{
-    COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_RESTARTABLE, COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
+    COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPY_FILE_RESTARTABLE, COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
     COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW, SetFileAttributesW,
 };
@@ -42,7 +42,6 @@ use windows::core::PCWSTR;
 use crate::fileops::{Tracker, Transfer};
 use crate::wide::long_path;
 
-/// Files above this size are copied unbuffered (no point filling the cache with them).
 /// Files above this size are started first (they set the pace; small ones fill the gaps).
 const BIG: u64 = 8 << 20;
 /// With a journal, files above this size are copied restartably (Windows keeps the progress in
@@ -429,6 +428,8 @@ struct Run<'a> {
     tag: String,
     /// Journaled: big copies between local paths can be restarted mid-file.
     restartable: bool,
+    /// The destination is a spinning disk or removable media: big files are written past the cache ([`unbuffered`]).
+    slow_dest: bool,
     total: u64,
     done: AtomicU64,
     /// Turned non-zero to stop CopyFile2 (it removes the partial file).
@@ -529,6 +530,21 @@ fn copies_restartably(journal: bool, size: u64, src: &Path, dst: &Path) -> bool 
     journal && size >= RESTARTABLE_MIN && !crate::drives::is_network_path(src) && !crate::drives::is_network_path(dst)
 }
 
+/// Whether a destination of this kind writes far slower than the cache takes it in: a spinning disk, a USB stick or a memory card.
+fn slow_to_write(kind: crate::drives::DiskKind) -> bool {
+    matches!(kind, crate::drives::DiskKind::Hdd | crate::drives::DiskKind::UsbStick)
+}
+
+/// Whether a file of `size` bytes is copied past the system's cache (`COPY_FILE_NO_BUFFERING`).
+///
+/// WHY (issues 1292 and 1408). Onto a slow destination a buffered copy hands each file to the cache, which takes it in at memory
+/// speed and writes it out later: the card showed "1.29 GB/s" onto an SD card, and 100 % while gigabytes were still being written
+/// to the disk. Big files to such a disk are written straight to it, so the bytes counted are bytes on the disk. Fast disks keep
+/// the buffered copy, which measured twice as fast there (see `copy_file`).
+fn unbuffered(slow_dest: bool, size: u64) -> bool {
+    slow_dest && size >= BIG
+}
+
 /// `restart`: carry on a restartable copy into an existing partial `dst`.
 fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run, restart: bool) -> windows::core::Result<()> {
     // (let go when this returns: a move deletes the source after it). Only a file big enough to take a while is held: the second
@@ -542,6 +558,9 @@ fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run, restart: bool) -> win
     let mut flags = if restart { 0 } else { COPY_FILE_FAIL_IF_EXISTS.0 };
     if copies_restartably(run.restartable, size, src, dst) {
         flags |= COPY_FILE_RESTARTABLE.0;
+    }
+    if unbuffered(run.slow_dest, size) {
+        flags |= COPY_FILE_NO_BUFFERING.0;
     }
     let ctx = FileCtx { run, name: src, sent: Cell::new(0) };
     let params = COPYFILE2_EXTENDED_PARAMETERS {
@@ -724,6 +743,7 @@ fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, journal: Option<(&Jr
         tracker,
         tag,
         restartable: journal.is_some(),
+        slow_dest: jobs.first().is_some_and(|j| slow_to_write(kind_for(&j.dst))),
         total: jobs.iter().map(|j| j.size.max(1)).sum::<u64>().max(1),
         done: AtomicU64::new(0),
         cancel: AtomicI32::new(0),
@@ -1094,7 +1114,7 @@ pub fn interrupted() -> Vec<Interrupted> {
     let mut out = Vec::new();
     for e in rd.flatten() {
         let path = e.path();
-        if path.extension().and_then(|x| x.to_str()) != Some("jrn") || crate::journal::in_use(&path) {
+        if path.extension().and_then(|x| x.to_str()) != Some("jrn") || crate::journal::in_use(&path) || is_claimed(&path) {
             continue;
         }
         match load(&path) {
@@ -1106,6 +1126,33 @@ pub fn interrupted() -> Vec<Interrupted> {
     }
     out.sort_by(|a, b| a.journal.cmp(&b.journal));
     out
+}
+
+/// Journals a resume of this process has taken and not let go yet.
+///
+/// WHY (issue 2498: a cut-off folder move "keeps asking to continue", and the copy then said a path could not be found). The app
+/// asks about the next cut-off job right after "Devam et" starts one, and a journal counted as in use only once the resume had
+/// opened it again, which comes after the job's files are looked at. A large move was still being looked at when the next
+/// question came, so the same job was offered again, and a second resume of it ran beside the first and found its files gone.
+static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Takes `journal` for a resume (on the thread that asks, before the work starts). `false`: a resume already has it.
+pub fn claim(journal: &Path) -> bool {
+    let mut c = CLAIMED.lock().unwrap_or_else(|p| p.into_inner());
+    if c.iter().any(|j| j == journal) {
+        return false;
+    }
+    c.push(journal.to_path_buf());
+    true
+}
+
+/// Lets go of a journal [`claim`] took.
+pub fn unclaim(journal: &Path) {
+    CLAIMED.lock().unwrap_or_else(|p| p.into_inner()).retain(|j| j != journal);
+}
+
+fn is_claimed(journal: &Path) -> bool {
+    CLAIMED.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|j| j == journal)
 }
 
 /// Forget an interrupted job (what it copied stays).
@@ -1430,6 +1477,30 @@ mod leftover_tests {
         t.results.lock().unwrap().push(("a".into(), "b".into()));
         assert!(main.results.lock().unwrap().is_empty(), "its results stay its own");
     }
+
+    /// Issues 1292 and 1408: only big files onto a slow destination skip the cache.
+    #[test]
+    fn big_files_onto_a_slow_disk_are_written_past_the_cache() {
+        use crate::drives::DiskKind::*;
+        assert!(slow_to_write(Hdd) && slow_to_write(UsbStick));
+        assert!(!slow_to_write(NvmeSsd) && !slow_to_write(SataSsd) && !slow_to_write(Network) && !slow_to_write(Unknown));
+        assert!(unbuffered(true, BIG));
+        assert!(!unbuffered(true, BIG - 1), "a small file keeps the cache");
+        assert!(!unbuffered(false, 4 << 30), "a fast disk keeps the cache");
+    }
+
+    /// Issue 2498: a job that a resume has taken is not offered again, and a second resume of it does not start.
+    #[test]
+    fn a_claimed_journal_is_resumed_once() {
+        let j = PathBuf::from(r"C:\nowhere\rf-claim-test.jrn");
+        assert!(claim(&j));
+        assert!(is_claimed(&j));
+        assert!(!claim(&j), "a second resume of the same job");
+        unclaim(&j);
+        assert!(!is_claimed(&j));
+        assert!(claim(&j));
+        unclaim(&j);
+    }
 }
 
 #[cfg(test)]
@@ -1552,7 +1623,7 @@ mod tests {
         }
         // the "crash": a third of the files done (most recorded), one partial, one torn temp
         let tag = jr.path.file_stem().unwrap().to_string_lossy().into_owned();
-        let run = Run { tracker: &t, tag: tag.clone(), restartable: true, total: 1, done: AtomicU64::new(0), cancel: AtomicI32::new(0), clock: Mutex::new((Instant::now(), 0)), last_report: Mutex::new(Instant::now()) };
+        let run = Run { tracker: &t, tag: tag.clone(), restartable: true, slow_dest: false, total: 1, done: AtomicU64::new(0), cancel: AtomicI32::new(0), clock: Mutex::new((Instant::now(), 0)), last_report: Mutex::new(Instant::now()) };
         let n = p.jobs.len();
         for (i, j) in p.jobs.iter().enumerate().take(n / 3) {
             run_job(j, &run).unwrap();

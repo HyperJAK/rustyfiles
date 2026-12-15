@@ -4,6 +4,7 @@
 //! A theme is a folder in `<settings folder>\themes\` (Settings > Appearance > Theme folder picks one):
 //! * `theme.toml`: colours over the built-in palette, in a `[dark]` and a `[light]` table (one is enough), each key a colour of the
 //!   palette (`accent`, `text`, `window_bg` ...: [`COLOR_KEYS`]) and each value `#RRGGBB` or `#RRGGBBAA`;
+//! * `[extension_colors]` in the same file: the colour of the names of items by extension (issue 2324, [`parse_name_colors`]);
 //! * `icons\`: pictures (`.png`, `.svg` or `.ico`) for folders (`folder`), for file types by extension (`pdf`, `zip` ...) and for
 //!   every other file (`file`). A program's own icon (an .exe's, a shortcut's) stays unless the theme has a picture for exactly
 //!   its extension.
@@ -35,6 +36,8 @@ pub struct Theme {
     light: Vec<(String, Hsla)>,
     /// "folder", "file" or an extension (lower case) -> its picture.
     icons: HashMap<String, PathBuf>,
+    /// An extension (lower case, or "folder") -> the colour its items' names are written in: `[extension_colors]` (issue 2324).
+    name_colors: HashMap<String, Hsla>,
 }
 
 static CURRENT: RwLock<Option<Arc<Theme>>> = RwLock::new(None);
@@ -84,7 +87,10 @@ pub fn load(folder: &Path, name: &str) -> Theme {
     match std::fs::read(&file) {
         Ok(bytes) => match toml_text(&bytes) {
             Some(text) => match parse_colors(&text) {
-                Ok((dark, light)) => (t.dark, t.light) = (dark, light),
+                Ok((dark, light)) => {
+                    (t.dark, t.light) = (dark, light);
+                    t.name_colors = parse_name_colors(&text);
+                }
                 Err(e) => log::warn!("theme {name}: theme.toml: {e}"),
             },
             None => log::warn!("theme {name}: theme.toml is not UTF-8 or UTF-16 text; its colours are not used"),
@@ -106,7 +112,7 @@ pub fn load(folder: &Path, name: &str) -> Theme {
         }
     }
     // what was found, in the log, so that a theme that "does nothing" says why (issue 997: "Nothing is written to rustyfiles.log")
-    log::info!(target: "rustyfiles::start", "theme {name}: {} dark and {} light colours, {} icons", t.dark.len(), t.light.len(), t.icons.len());
+    log::info!(target: "rustyfiles::start", "theme {name}: {} dark and {} light colours, {} icons, {} extension colours", t.dark.len(), t.light.len(), t.icons.len(), t.name_colors.len());
     t
 }
 
@@ -149,6 +155,50 @@ pub fn parse_colors(text: &str) -> Result<(Vec<(String, Hsla)>, Vec<(String, Hsl
             .collect()
     };
     Ok((part("dark"), part("light")))
+}
+
+/// `[extension_colors]` of a `theme.toml` (issue 2324: "color-code files by extension"), as an extension -> colour map. Two forms,
+/// which may be mixed:
+/// * `pdf = "#E81123"`: one extension;
+/// * `images = { color = "#4CAF50", extensions = ["png", "jpg"] }`: a group under a name of its own.
+///
+/// `folder` stands for folders. A theme without the table colours nothing, so the names keep the palette's text colour. Pure.
+pub fn parse_name_colors(text: &str) -> HashMap<String, Hsla> {
+    let mut out = HashMap::new();
+    let Ok(table) = text.parse::<toml::Table>() else { return out };
+    let Some(toml::Value::Table(t)) = table.get("extension_colors") else { return out };
+    let ext_key = |e: &str| e.trim().trim_start_matches('.').to_lowercase();
+    for (k, v) in t {
+        match v {
+            toml::Value::String(c) => match parse_hex(c) {
+                Some(c) => {
+                    out.insert(ext_key(k), c);
+                }
+                None => log::warn!("theme: extension_colors.{k} is no #RRGGBB colour"),
+            },
+            toml::Value::Table(g) => {
+                let Some(c) = g.get("color").and_then(|c| c.as_str()).and_then(parse_hex) else {
+                    log::warn!("theme: extension_colors.{k} has no #RRGGBB `color`");
+                    continue;
+                };
+                for e in g.get("extensions").and_then(|e| e.as_array()).into_iter().flatten().filter_map(|e| e.as_str()) {
+                    out.insert(ext_key(e), c);
+                }
+            }
+            _ => log::warn!("theme: extension_colors.{k} is neither a colour nor a group"),
+        }
+    }
+    out
+}
+
+/// The colour the theme gives an item's name by its extension (`[extension_colors]`, issue 2324), if any.
+pub fn name_color(is_dir: bool, ext: &str) -> Option<Hsla> {
+    let t = current()?;
+    if t.name_colors.is_empty() {
+        return None;
+    }
+    let key = if is_dir { "folder".to_string() } else { ext.to_lowercase() };
+    (!key.is_empty()).then(|| t.name_colors.get(&key).copied()).flatten()
 }
 
 /// `#RRGGBB` or `#RRGGBBAA`. Pure.
@@ -222,6 +272,20 @@ fn pick_icon(icons: &HashMap<String, PathBuf>, is_dir: bool, ext: &str, own_pict
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_colors_take_single_extensions_and_groups() {
+        let text = "[dark]\naccent = \"#88C0D0\"\n[extension_colors]\npdf = \"#E81123\"\n\".RS\" = \"#DEA584\"\nimages = { color = \"#4CAF50\", extensions = [\"png\", \"JPG\"] }\nbad = \"red\"\n";
+        let m = parse_name_colors(text);
+        assert_eq!(m.get("pdf"), parse_hex("#E81123").as_ref());
+        assert_eq!(m.get("rs"), parse_hex("#DEA584").as_ref());
+        assert_eq!(m.get("png"), parse_hex("#4CAF50").as_ref());
+        assert_eq!(m.get("jpg"), parse_hex("#4CAF50").as_ref());
+        assert!(!m.contains_key("bad") && !m.contains_key("images"));
+        // the palette's tables are not touched by the new one
+        assert_eq!(parse_colors(text).unwrap().0.len(), 1);
+        assert!(parse_name_colors("[dark]\naccent = \"#88C0D0\"\n").is_empty());
+    }
 
     /// Issue 997: a theme.toml saved as UTF-16 (Windows PowerShell's `>`) or with a UTF-8 byte order mark is read like a plain one.
     #[test]

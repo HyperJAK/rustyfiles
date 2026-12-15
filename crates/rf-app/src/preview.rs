@@ -4,6 +4,7 @@
 use crate::t;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
@@ -19,6 +20,9 @@ use crate::theme::{self, Palette};
 mod wide;
 
 const TEXT_LIMIT: usize = 48 * 1024;
+/// Editing in the pane is for a note you spot-fix, not a migration (issue 2205): a file bigger than
+/// this is shown read-only, whatever the setting says.
+const EDIT_LIMIT: u64 = 256 * 1024;
 const PREVIEW_PX: u32 = 384;
 
 /// The picture size the pane asks for, for a pane `device_px` wide: the next of a few steps up (so a resize by a few pixels asks for
@@ -102,6 +106,17 @@ pub struct Preview {
     trace: crate::preview_trace::PaneTrace,
     /// Sniffed `.ts` classification for the current target (`true` = MPEG transport stream, `false` = text/TypeScript).
     ts_video: Option<(PathBuf, bool)>,
+    /// Two files selected in the list, or one in each pane of a split tab (issue 1915): the upper (or left pane's) one first.
+    pair: Option<(PathBuf, PathBuf)>,
+    /// Their diff, shown in place of one file's preview once "Karşılaştır" is pressed. It is never made unasked: two files that
+    /// have nothing to do with each other would fill the pane with red and green. It goes when the selection changes.
+    diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
+    /// A PDF shown by our own viewer instead of the PDF handler Windows has registered (issue 1165), when Settings asks for it: the
+    /// file, and its pages once the worker has opened it.
+    own_pdf: Option<(PathBuf, Option<Entity<crate::look::viewers::pdf::PdfView>>)>,
+    /// Editing the shown text in place (issue 2205): raw Markdown/text in a multi-line box instead of
+    /// the rendered preview, until Done or a save brings the rendering back.
+    editing: Option<EditSession>,
 }
 
 /// How long the previous thumbnail may stand in for one that is still loading.
@@ -151,6 +166,27 @@ fn is_markdown(e: &Entry) -> bool {
     matches!(&*e.ext, "md" | "markdown" | "mdx")
 }
 
+/// One in-pane editing session over a text file (issue 2205): the box holds the file's whole text,
+/// `loaded` is what was read (with the file's own line endings and BOM, so saving writes back the
+/// same shape), and `mark` is (size, modified) as loaded, so a save can tell whether the file
+/// changed under the editor. Dirty is not stored: it is `value != loaded`, recomputed on each key.
+struct EditSession {
+    path: PathBuf,
+    loaded: String,
+    bom: bool,
+    crlf: bool,
+    mark: (u64, i64),
+    input: Entity<TextareaState>,
+    asking: Option<EditAsk>,
+    _sub: gpui::Subscription,
+}
+
+/// An `edit_allows_switch` question still waiting for its answer (issue 2205): the box asks once,
+/// answers never stack, and a "yes" applies the target the question was about.
+enum EditAsk {
+    Switch(Option<(PathBuf, Entry)>),
+}
+
 /// Types whose properties hold more than the file system knows (a length, a resolution, an author).
 fn is_rich(e: &Entry) -> bool {
     matches!(icons::category(e), Category::Image | Category::Video | Category::Audio | Category::Pdf | Category::Document | Category::Spreadsheet)
@@ -169,6 +205,8 @@ fn category_for_ts(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -
 fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -> bool {
     !e.is_dir()
         && !e.is_cloud_placeholder()
+        // (a file on a server or a phone over ADB: the player reads files on this PC's disks, issue 1677)
+        && !rf_win::ftp::is_remote(path)
         && matches!(category_for_ts(path, e, ts_video), Category::Video | Category::Audio)
         && rf_win::preview_host::is_playable(path)
 }
@@ -182,6 +220,49 @@ fn is_text_like(e: &Entry) -> bool {
 /// Separated values, shown as a table (the user, 2026-12-10: "our preview pane doesn't support CSV": it showed the raw lines).
 fn is_table(e: &Entry) -> bool {
     matches!(&*e.ext, "csv" | "tsv" | "tab" | "psv")
+}
+
+/// Editable in the pane (issue 2205): Markdown and plain text the preview already shows, a real file
+/// on disk in the user's own settings, small enough that the whole text belongs in the box (the
+/// preview reads only a head of 48 KiB / 400 lines, which an edit must never silently truncate).
+fn editable_file(path: &Path, e: &Entry, setting: bool) -> bool {
+    if e.is_dir() || e.is_cloud_placeholder() || e.is_symlink() || e.attrs & rf_core::attrs::READONLY != 0 || e.size > EDIT_LIMIT {
+        return false;
+    }
+    if !matches!(&*e.ext, "md" | "markdown" | "mdx" | "txt") || !setting {
+        return false;
+    }
+    path.ancestors().skip(1).all(|a| a.as_os_str().len() <= 3 || !crate::archive_view::is_browsable(a))
+        && !rf_win::sftp::is_sftp(path)
+}
+
+/// The whole file for the editor, with its shape kept: `bom` and `crlf` say how it was written, and
+/// the text holds `\n` line endings (the box's own). Strict UTF-8 only: a legacy ANSI file stays a
+/// read-only preview, because saving a lossy decode back would change the bytes the user never typed.
+fn read_editable(path: &Path) -> Option<(String, bool, bool)> {
+    let bytes = std::fs::read(path).ok()?;
+    let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let raw = if bom { &bytes[3..] } else { &bytes[..] };
+    // (one NUL is enough: a text file has none, and the box would drop it on save; issue 2205)
+    if raw.iter().take(4096).any(|&b| b == 0) {
+        return None; // binary
+    }
+    let text = std::str::from_utf8(raw).ok()?;
+    let crlf = text.contains("\r\n");
+    Some((text.replace("\r\n", "\n"), bom, crlf))
+}
+
+/// The bytes a save writes for `text`: the file's own BOM and line endings restored, nothing else changed.
+fn encode_editable(text: &str, bom: bool, crlf: bool) -> Vec<u8> {
+    // (the box hands back only "\n" breaks; a stray "\r" the file never had stays a character)
+    let body = text.replace("\r\n", "\n");
+    let body = if crlf { body.replace('\n', "\r\n") } else { body };
+    let mut out = Vec::with_capacity(body.len() + 3);
+    if bom {
+        out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    }
+    out.extend_from_slice(body.as_bytes());
+    out
 }
 
 /// The head of a CSV / TSV as a small table: the first row as the header, long cells cut, the columns as wide as their text (to a
@@ -256,7 +337,37 @@ impl Preview {
             wide: None,
             trace: Default::default(),
             ts_video: None,
+            pair: None,
+            diff: None,
+            own_pdf: None,
+            editing: None,
         }
+    }
+
+    /// The two files selected in the list, or none (issue 1915). A diff that was asked for stays only while the same two are.
+    pub fn set_pair(&mut self, pair: Option<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
+        if self.pair == pair {
+            return;
+        }
+        if self.diff.as_ref().is_some_and(|(shown, _)| Some(shown) != pair.as_ref()) {
+            self.diff = None;
+        }
+        self.pair = pair;
+        // (Settings: the diff without its button, for those who want it every time)
+        if self.diff.is_none() && cx.global::<crate::settings::Settings>().preview_pair_diff {
+            self.show_diff(cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the diff of the selected pair in place of the preview (issue 1915).
+    fn show_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(pair) = self.pair.clone() else { return };
+        // a song or a video of the file under the cursor stops: the pane no longer shows it
+        self.stop_player();
+        let (left, right) = pair.clone();
+        let view = cx.new(|cx| crate::look::viewers::compare::CompareView::new(left, right, cx));
+        self.diff = Some((pair, view));
     }
 
     /// The thumbnail to draw for `e`: its own once loaded; meanwhile, for a short while, the
@@ -289,7 +400,7 @@ impl Preview {
     fn render_large(&mut self, path: PathBuf, e: Entry, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_window(window);
         let cat = self.effective_category(&path, &e);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = preview_parent_dir(&path);
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
         let text = self.text.as_ref().filter(|(tp, _)| *tp == path).map(|(_, t)| t.clone());
@@ -298,7 +409,11 @@ impl Preview {
         let video = matches!(cat, Category::Video);
         self.maybe_autoplay(&path, cat, playable, real.as_ref(), window, cx);
         let video_on = playable && video && !self.occluded && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
-        let visual: AnyElement = if video_on {
+        let own_pdf = self.own_pdf_view(&path, &e, cx);
+        let visual: AnyElement = if let Some(pages) = own_pdf {
+            self.hide_host();
+            div().size_full().rounded(theme::RADIUS_SM).overflow_hidden().child(pages).into_any_element()
+        } else if video_on {
             let me = cx.entity().downgrade();
             let hp = path.clone();
             div()
@@ -465,11 +580,13 @@ impl Preview {
     }
 
     /// The drive is about to be ejected: drop a target on it (a hosted preview handler keeps
-    /// the file open, which would block the removal).
+    /// the file open, which would block the removal). The editor goes with it (issue 2205): the
+    /// file is about to vanish, so there is nothing to ask about.
     pub fn release_drive(&mut self, letter: char, cx: &mut Context<Self>) {
         if self.target.as_ref().is_some_and(|(p, _)| crate::workspace::on_drive(p, letter)) {
             self.hide_host();
-            self.set_target(None, cx);
+            self.editing = None;
+            self.set_target_cleared(cx);
             cx.notify();
         }
     }
@@ -504,6 +621,9 @@ impl Preview {
     /// WHY (rustyfiles Discord, 2026-11-24: "MP3 & MP4 files inside archives" showed in DirectLook and not in the pane): a Windows
     /// preview handler and our player were both handed the path inside the archive, which no program can open.
     fn real_of(&self, path: &Path) -> Option<PathBuf> {
+        if rf_win::ftp::is_remote(path) {
+            return None;
+        }
         if !self.in_archive {
             return Some(path.to_path_buf());
         }
@@ -616,7 +736,10 @@ impl Preview {
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, None, from));
         } else if pl.started {
+            #[cfg(windows)]
             let rect = pl.rect.map(|r| windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] });
+            #[cfg(not(windows))]
+            let rect = pl.rect;
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
         } else {
@@ -671,7 +794,10 @@ impl Preview {
         let first = pl.rect.is_none();
         pl.rect = Some(r);
         let from = pl.resume_at.take().filter(|_| first);
+        #[cfg(windows)]
         let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+        #[cfg(not(windows))]
+        let rect = r;
         if first {
             rf_win::preview_host::begin_show(owner);
         }
@@ -780,10 +906,59 @@ impl Preview {
             .into_any_element()
     }
 
+    /// Whether `path` is a PDF that Settings sends to our own viewer instead of Windows' PDF handler (issue 1165).
+    fn wants_own_pdf(&self, path: &Path, e: &Entry, cx: &App) -> bool {
+        cx.global::<crate::settings::Settings>().preview_own_pdf
+            && !e.is_dir()
+            && !e.is_cloud_placeholder()
+            && e.ext.eq_ignore_ascii_case("pdf")
+            && self.real_of(path).is_some()
+    }
+
+    /// The pages of `path` drawn by our own viewer (issue 1165), or a blank box while its worker opens the file. None when the setting
+    /// is off or the file is no PDF: the view of another file is let go then.
+    ///
+    /// WHY: a signed PDF in Edge's handler (Windows' usual PDF handler) has a bar of Edge's own over the page that wraps one word a
+    /// line at the pane's width and covers the page; it is Edge's layout and cannot be styled or hidden from outside the handler.
+    /// DirectLook's PDF viewer (Windows' own PDF engine) has no such bar.
+    fn own_pdf_view(&mut self, path: &Path, e: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.wants_own_pdf(path, e, cx) {
+            self.own_pdf = None;
+            return None;
+        }
+        let real = self.real_of(path)?;
+        match &self.own_pdf {
+            Some((p, Some(v))) if p == path => return Some(v.clone().into_any_element()),
+            Some((p, None)) if p == path => {}
+            _ => {
+                self.own_pdf = Some((path.to_path_buf(), None));
+                let shown = path.to_path_buf();
+                let task = cx.background_spawn(async move { crate::look::viewers::pdf::open_for_pane(real) });
+                cx.spawn(async move |this, cx| {
+                    let opened = task.await;
+                    let _ = this.update(cx, |pv, cx| {
+                        // (only if the pane still shows that file)
+                        if pv.own_pdf.as_ref().is_some_and(|(p, v)| *p == shown && v.is_none()) {
+                            let view = crate::look::viewers::pdf::pane_view(opened, cx);
+                            pv.own_pdf = Some((shown, Some(view)));
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+        Some(div().size_full().bg(gpui_kit::rgb(0x2B2B2B)).into_any_element())
+    }
+
     /// Whether `path` should go to a Windows preview handler (Office, PDF, video, fonts…):
     /// everything we don't preview ourselves, when a handler is registered.
     fn wants_handler(&mut self, path: &Path, e: &Entry, cx: &mut Context<Self>) -> bool {
         if e.is_dir() || e.is_cloud_placeholder() || matches!(icons::category(e), Category::Image) || is_text_like(e) {
+            return false;
+        }
+        // (a PDF that our own viewer shows, issue 1165)
+        if self.wants_own_pdf(path, e, cx) {
             return false;
         }
         let ext = e.ext.to_string();
@@ -855,7 +1030,10 @@ impl Preview {
             }
         };
         let dark = Palette::for_window(window).dark;
+        #[cfg(windows)]
         let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+        #[cfg(not(windows))]
+        let rect = r;
         if same_file {
             rf_win::sta::run_preview(move |_| rf_win::preview_host::reposition(rect));
         } else {
@@ -875,7 +1053,7 @@ impl Preview {
     fn property_rows(&self, path: &Path, e: &Entry, cx: &App) -> Vec<(&'static str, String)> {
         // (on request and not asked for yet: no size line, the button below asks for it)
         let waits = cx.global::<crate::settings::Settings>().preview_folder_size_on_request && self.folder_size.as_ref().is_none_or(|(fp, _)| fp != path);
-        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !waits {
+        let folder_size = if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !rf_win::ftp::is_remote(path) && !waits {
             let on_disk = cx.global::<crate::settings::Settings>().folder_size_on_disk;
             Some(match &self.folder_size {
                 Some((fp, Some(fs))) if fp == path => {
@@ -900,7 +1078,9 @@ impl Preview {
     }
 
     /// Called by the workspace whenever the focused item may have changed.
-    pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
+    /// `window` is for the editing guard's question (issue 2205): while the pane holds unsaved
+    /// edits, a switch to another file waits for the user's answer, and the old file stays put.
+    pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, window: &mut Window, cx: &mut Context<Self>) {
         let same = match (&self.target, &target) {
             (Some((a, ea)), Some((b, eb))) => a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size,
             (None, None) => true,
@@ -908,6 +1088,43 @@ impl Preview {
         };
         if same {
             return;
+        }
+        // (the same file with a changed copy — changed on disk, or saved by the editor just now —
+        // while it is being edited: the box keeps the pane, and its disk mark still catches a
+        // change under the editor at the save)
+        if self.editing.as_ref().is_some_and(|s| target.as_ref().is_some_and(|(p, _)| *p == s.path)) {
+            return;
+        }
+        // (a switch to another file: clean edits just close; dirty ones are asked about)
+        if self.editing.is_some() && !self.edit_allows_switch(&target, window, cx) {
+            return;
+        }
+        self.editing = None;
+        self.apply_target(target, cx);
+    }
+
+    /// The target is cleared without a question (issue 2205): a drive being ejected, or Quick Look
+    /// closing, takes its editor with it.
+    pub fn set_target_cleared(&mut self, cx: &mut Context<Self>) {
+        if self.target.is_none() {
+            return;
+        }
+        self.editing = None;
+        self.apply_target(None, cx);
+    }
+
+    /// Quick Look's target (issue 2205): the same pane entity, read-only there, so it takes the
+    /// target without the editing guard (which belongs to the pane).
+    pub fn set_target_cleared_or(&mut self, target: (PathBuf, Entry), cx: &mut Context<Self>) {
+        self.editing = None;
+        self.apply_target(Some(target), cx);
+    }
+
+    fn apply_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
+        // (our own PDF view of another file lets its file go now, not at the next PDF: issue 1165; the same file changed on disk is
+        // opened again)
+        if self.own_pdf.is_some() {
+            self.own_pdf = None;
         }
         self.target = target;
         self.changed_at = std::time::Instant::now();
@@ -933,11 +1150,12 @@ impl Preview {
         self.fetching = false;
         self.play_wait = None;
         // by the path alone (no disk access on the UI thread): a parent named like an archive
-        let in_archive = self.target.as_ref().is_some_and(|(path, _)| path.ancestors().skip(1).any(|a| a.as_os_str().len() > 3 && crate::archive_view::is_browsable(a)));
+        let remote = self.target.as_ref().is_some_and(|(path, _)| rf_win::ftp::is_remote(path));
+        let in_archive = !remote && self.target.as_ref().is_some_and(|(path, _)| path.ancestors().skip(1).any(|a| a.as_os_str().len() > 3 && crate::archive_view::is_browsable(a)));
         self.in_archive = in_archive;
         if let Some((path, e)) = &self.target {
             let p = path.clone();
-            let work: Option<Task<Option<Extra>>> = if e.is_dir() || e.is_cloud_placeholder() {
+            let work: Option<Task<Option<Extra>>> = if e.is_dir() || e.is_cloud_placeholder() || remote {
                 None
             } else if crate::archive_view::is_browsable(path) {
                 Some(cx.background_spawn(async move {
@@ -975,7 +1193,7 @@ impl Preview {
         }
         if let Some((path, e)) = &self.target {
             // (an item inside an archive: from its copy, in `copy_arrived`)
-            if is_rich(e) && !e.is_dir() && !e.is_cloud_placeholder() && !in_archive {
+            if is_rich(e) && !e.is_dir() && !e.is_cloud_placeholder() && !in_archive && !remote {
                 let p = path.clone();
                 let p2 = path.clone();
                 let work = cx.background_spawn(async move { rf_win::props::media_props(&p2) });
@@ -996,7 +1214,7 @@ impl Preview {
             // a folder inside an archive has no size on disk to walk; with "on request" set, it waits for the pane's button
             // (discussion 1127: a big folder or a share was walked just by being selected)
             let on_request = cx.global::<crate::settings::Settings>().preview_folder_size_on_request;
-            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !on_request {
+            if e.is_dir() && !crate::archive_view::is_browsable_path(path) && !rf_win::ftp::is_remote(path) && !on_request {
                 self.start_folder_size(path.clone(), cx);
             }
         }
@@ -1014,7 +1232,7 @@ impl Preview {
             }
         }
         if let Some((path, e)) = &self.target {
-            if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+            if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && !remote && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let read = cx.background_spawn(async move {
@@ -1033,7 +1251,7 @@ impl Preview {
                         cx.notify();
                     });
                 }));
-            } else if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+            } else if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && !remote && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let md = is_markdown(e);
@@ -1098,13 +1316,54 @@ fn media_value_is_machine_graph(value: &str) -> bool {
         && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(value).is_ok()
 }
 
+/// The rows of an item's hover card: [`item_property_rows`] with a file's size in its short form alone. The exact count of bytes
+/// belongs in the details pane and Properties; on the small card it made the size wrap onto a second line (issue 1528: "size has
+/// no need to display original bytes"), as File Explorer's own tip shows only "2,4 MB".
+pub(crate) fn hover_card_rows(
+    path: &Path,
+    e: &Entry,
+    folder_size: Option<String>,
+    media: &[(&'static str, String)],
+) -> Vec<(&'static str, String)> {
+    let mut rows = item_property_rows(path, e, folder_size, media);
+    if !e.is_dir() {
+        let full = size_and_bytes(e.size);
+        if let Some(row) = rows.iter_mut().find(|(_, v)| *v == full) {
+            row.1 = format::size(e.size);
+        }
+    }
+    rows
+}
+
+/// Parent folder of `path` for the preview pane's Location row and icon lookups.
+/// Windows `Path::parent()` turns `adb://SER` into `"adb:"` (stripping `//`); keep valid `adb://` URLs intact (issue 1677).
+pub(super) fn preview_parent_dir(path: &Path) -> PathBuf {
+    if rf_win::adb::is_adb(path) {
+        let cleaned = path.to_string_lossy().replace('\\', "/");
+        let trimmed = cleaned.trim_end_matches('/');
+        if let Some((head, _)) = trimmed.rsplit_once('/') {
+            let head = head.trim_end_matches('/');
+            if head.eq_ignore_ascii_case("adb:") {
+                return PathBuf::from("adb://");
+            }
+            // Device root child (`adb://SER/sdcard` -> `adb://SER/`)
+            if head.len() > 6 && !head[6..].contains('/') {
+                return PathBuf::from(format!("{head}/"));
+            }
+            return PathBuf::from(head);
+        }
+        return PathBuf::from("adb://");
+    }
+    path.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
 pub(crate) fn item_property_rows(
     path: &Path,
     e: &Entry,
     folder_size: Option<String>,
     media: &[(&'static str, String)],
 ) -> Vec<(&'static str, String)> {
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let dir = preview_parent_dir(path);
     let mut rows: Vec<(&'static str, String)> = vec![(t!("Tür"), icons::type_label(e).to_string())];
     if e.is_dir() && !crate::archive_view::is_browsable_path(path) {
         if let Some(size) = folder_size {
@@ -1218,9 +1477,79 @@ fn prop_row(p: &Palette, k: &'static str, v: String) -> impl IntoElement {
         .child(div().flex_1().min_w_0().overflow_hidden().child(v))
 }
 
+/// The height of the bar over the pane while two files are selected (issue 1915).
+const PAIR_BAR_H: f32 = 36.;
+
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         tips_frame(window, cx);
+        // two files selected: a bar over the pane offers their diff (issue 1915); Quick Look's pane is never given a pair
+        let Some(pair) = self.pair.clone() else { return self.render_pane(window, cx) };
+        let p = Palette::for_window(window);
+        let diff = self.diff.as_ref().map(|(_, v)| v.clone());
+        let body = match &diff {
+            Some(v) => {
+                // a Windows preview handler's own window would stay over the diff
+                self.hide_host();
+                v.clone().into_any_element()
+            }
+            None => {
+                // the bottom pane lays its parts out from its height (`render_wide`): the bar takes its share of it
+                let wide = self.wide;
+                self.wide = wide.map(|(w, h)| (w, (h - PAIR_BAR_H).max(0.)));
+                let body = self.render_pane(window, cx);
+                self.wide = wide;
+                body
+            }
+        };
+        v_flex()
+            .size_full()
+            .child(self.pair_bar(pair, diff.is_some(), &p, cx))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+}
+
+impl Preview {
+    /// "2 files selected · Compare", or the two names and "Back to the preview" while their diff is shown.
+    fn pair_bar(&self, pair: (PathBuf, PathBuf), shown: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let name = |x: &Path| x.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (label, words) =
+            if shown { (format!("{}  ↔  {}", name(&pair.0), name(&pair.1)), t!("Önizlemeye dön")) } else { (t!("2 dosya seçili").to_string(), t!("Karşılaştır")) };
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(PAIR_BAR_H))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(p.divider)
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_sm().text_color(p.text_secondary).child(label))
+            .child(
+                div()
+                    .id("pair-compare")
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_1()
+                    .rounded(theme::RADIUS_SM)
+                    .bg(p.hover)
+                    .hover(|s| s.bg(p.pressed))
+                    .cursor_pointer()
+                    .text_sm()
+                    .child(words)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.diff.take().is_none() {
+                            this.show_diff(cx);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The pane as it is for one item (what `render` shows under the bar of a pair).
+    fn render_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_window(window);
         let mut col = v_flex().id("preview").size_full().p_3().gap_3().overflow_y_scroll().track_scroll(&self.scroll);
         let Some((path, e)) = self.target.clone() else {
@@ -1239,7 +1568,7 @@ impl Render for Preview {
             return self.render_wide(path, e, size, window, cx);
         }
         let cat = self.effective_category(&path, &e);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = preview_parent_dir(&path);
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
         let playable = !handler && self.playable(&path, &e);
@@ -1252,7 +1581,18 @@ impl Render for Preview {
         let fill = !cx.global::<crate::settings::Settings>().preview_details
             && !self.text.as_ref().is_some_and(|(tp, _)| *tp == path)
             && !self.extra.as_ref().is_some_and(|(xp, _)| *xp == path);
-        let visual_box: AnyElement = if video_on {
+        let own_pdf = self.own_pdf_view(&path, &e, cx);
+        let visual_box: AnyElement = if let Some(pages) = own_pdf {
+            // our own PDF viewer's pages (issue 1165), in the box a handler would have
+            self.hide_host();
+            div()
+                .w_full()
+                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(420.)) })
+                .rounded(theme::RADIUS)
+                .overflow_hidden()
+                .child(pages)
+                .into_any_element()
+        } else if video_on {
             // our player draws the video here (its own window, kept over this box)
             let me = cx.entity().downgrade();
             let hp = path.clone();
@@ -1327,8 +1667,9 @@ impl Render for Preview {
         };
         // a text file whose text is shown: no big type icon above it, the text takes the room (issue 800)
         let text_only = !playable && !icons::has_thumbnail(&e) && self.text.as_ref().is_some_and(|(tp, _)| *tp == path);
+        let editing_this = self.edit_session(&path, &e, cx).is_some();
         col = col
-            .when(!text_only, |c| c.child(visual_box))
+            .when(!text_only || editing_this, |c| c.child(visual_box))
             .when(playable, |c| c.child(self.render_player_bar(&p, video, cx)))
             .child(
                 div()
@@ -1337,7 +1678,9 @@ impl Render for Preview {
                     .child(crate::rtl::display_text(&e.name)),
             );
 
-        if let Some((tp, text)) = &self.text {
+        if editing_this {
+            col = col.child(self.render_edit(&path, false, &p, cx));
+        } else if let Some((tp, text)) = &self.text {
             if *tp == path {
                 let md = is_markdown(&e);
                 col = col.child(
@@ -1369,10 +1712,11 @@ impl Render for Preview {
         for (k, v) in self.property_rows(&path, &e, cx) {
             props = props.child(prop_row(&p, k, v));
         }
+        let edit_btn = self.render_edit_button(&p, path.clone(), e.clone(), cx);
         let hash_section: Option<AnyElement> = if e.is_dir() {
             // a folder's size on request (discussion 1127): the button until it is asked for
             let asked = self.folder_size.as_ref().is_some_and(|(fp, _)| *fp == path);
-            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path)).then(|| {
+            (cx.global::<crate::settings::Settings>().preview_folder_size_on_request && !asked && !crate::archive_view::is_browsable_path(&path) && !rf_win::ftp::is_remote(&path)).then(|| {
                 let path2 = path.clone();
                 div()
                     .id("folder-size-btn")
@@ -1387,8 +1731,9 @@ impl Render for Preview {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_folder_size(path2.clone(), cx)))
                     .into_any_element()
             })
-        } else if rf_win::sftp::is_sftp(&path) {
-            // (no hashes for a file on an SFTP server: hashing reads the file, which is on the server, issue 1379)
+        } else if rf_win::sftp::is_sftp(&path) || rf_win::adb::is_adb(&path) || cx.global::<crate::settings::Settings>().preview_hide_hash {
+            // (no hashes for a file on an SFTP server or ADB device: hashing reads the file, which is not local, issues 1379, 1677;
+            // nor when the user hid the button, issue 784)
             None
         } else {
             let path2 = path.clone();
@@ -1408,11 +1753,12 @@ impl Render for Preview {
                     .into_any_element(),
             )
         };
-        // (the details can be switched off: Settings, "File details in the preview")
+        // (the details can be switched off: Settings, "File details in the preview"; the editor's
+        // button is the pane's own action, so it stays with the details off, issue 2205)
         if !cx.global::<crate::settings::Settings>().preview_details {
-            return self.with_scrollbar(col.into_any_element());
+            return self.with_scrollbar(col.children(edit_btn).into_any_element());
         }
-        self.with_scrollbar(col.child(div().w_full().h(px(1.)).bg(p.divider)).child(props).children(hash_section).into_any_element())
+        self.with_scrollbar(col.child(div().w_full().h(px(1.)).bg(p.divider)).child(props).children(edit_btn).children(hash_section).into_any_element())
     }
 }
 
@@ -1486,8 +1832,10 @@ fn broken_handler_notice(
 
 // ------------------------------------------------------------------ tooltips over the hosted preview
 
+#[cfg(windows)]
 static NEXT_TIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+#[cfg(windows)]
 thread_local! {
     /// The tooltips on the screen that keep clear of the hosted preview (UI thread).
     static CLEAR_TIPS: std::cell::RefCell<ClearTips> = std::cell::RefCell::new(ClearTips::default());
@@ -1499,16 +1847,24 @@ thread_local! {
 /// WHY: a tooltip is drawn inside our window, and a PDF, an Office document or a video is drawn by Windows' preview handler in a
 /// window of its own that lies above ours: the toolbar's "Preview pane (Alt+P)" tooltip, which opens just above the pane, was half
 /// covered by the PDF in it (issue 1164; issue 293 is the same for the file list's hover card).
+#[cfg(windows)]
 pub fn clear_of_preview(tip: AnyView, cx: &mut App) -> AnyView {
     let id = NEXT_TIP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     cx.new(|_| ClearTip { tip, id }).into()
 }
 
+#[cfg(not(windows))]
+pub fn clear_of_preview(tip: AnyView, _cx: &mut App) -> AnyView {
+    tip
+}
+
+#[cfg(windows)]
 struct ClearTip {
     tip: AnyView,
     id: u64,
 }
 
+#[cfg(windows)]
 impl Render for ClearTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
@@ -1527,6 +1883,7 @@ impl Render for ClearTip {
     }
 }
 
+#[cfg(windows)]
 impl Drop for ClearTip {
     fn drop(&mut self) {
         let id = self.id;
@@ -1539,13 +1896,18 @@ impl Drop for ClearTip {
 ///
 /// WHY: gpui keeps the view of the last tooltip after hiding it (until the next one is built), so the view's going away comes too
 /// late to close the hole: a strip of the pane's own background stayed over the PDF where the tooltip had been (issue 1164).
+#[cfg(windows)]
 fn tips_frame(window: &Window, cx: &mut App) {
     let win = window.window_handle().window_id().as_u64();
     let Some(frame) = CLEAR_TIPS.with(|t| t.borrow_mut().frame(win)) else { return };
     cx.defer(move |_| with_tips(|t| t.sweep(win, frame)));
 }
 
+#[cfg(not(windows))]
+fn tips_frame(_window: &Window, _cx: &mut App) {}
+
 /// `bounds` (window coordinates) in screen pixels, the way [`Preview::place_host`] places the host.
+#[cfg(windows)]
 fn screen_rect(bounds: Bounds<Pixels>, window: &Window) -> windows::Win32::Foundation::RECT {
     let scale = window.scale_factor();
     let origin = window.bounds().origin;
@@ -1555,6 +1917,7 @@ fn screen_rect(bounds: Bounds<Pixels>, window: &Window) -> windows::Win32::Found
 }
 
 /// Changes the tooltips with `f`; the preview thread gets the holes when they changed.
+#[cfg(windows)]
 fn with_tips(f: impl FnOnce(&mut ClearTips)) {
     let Some(holes) = CLEAR_TIPS.with(|t| {
         let mut t = t.borrow_mut();
@@ -1570,6 +1933,7 @@ fn with_tips(f: impl FnOnce(&mut ClearTips)) {
 }
 
 /// The tooltips that keep clear of the hosted preview, and the frames of the windows they are in.
+#[cfg(windows)]
 #[derive(Default)]
 struct ClearTips {
     /// (tooltip, window, the window's frame it was last drawn in, its box in screen pixels)
@@ -1580,6 +1944,7 @@ struct ClearTips {
     sent: Vec<windows::Win32::Foundation::RECT>,
 }
 
+#[cfg(windows)]
 impl ClearTips {
     fn painted(&mut self, id: u64, win: u64, at: windows::Win32::Foundation::RECT) {
         let frame = self.frames.iter().find(|(w, _)| *w == win).map_or(0, |(_, f)| *f);
@@ -1619,7 +1984,7 @@ impl ClearTips {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod clear_tip_tests {
     use super::ClearTips;
     use windows::Win32::Foundation::RECT;
@@ -1664,7 +2029,7 @@ mod tests {
     }
 
     use super::{item_property_rows, left_at};
-    use rf_core::{Entry, EntryKind};
+    use rf_core::{Entry, EntryKind, format};
     use std::path::Path;
 
     #[test]
@@ -1674,6 +2039,17 @@ mod tests {
         assert_eq!(left_at(239.0, 240.0), None, "it was at its end");
         assert_eq!(left_at(240.0, 240.0), None);
         assert_eq!(left_at(30.0, 0.0), None, "a length that is not known yet");
+    }
+
+    #[test]
+    fn the_hover_card_gives_a_file_size_without_the_count_of_bytes() {
+        let entry = Entry::new("big.bin", EntryKind::File, 2_516_582, 0, 0, 0);
+        let path = Path::new(r"C:\parent\big.bin");
+        let full = item_property_rows(path, &entry, None, &[]);
+        let card = super::hover_card_rows(path, &entry, None, &[]);
+        assert_eq!(full.len(), card.len());
+        assert!(full.iter().any(|(_, v)| *v == super::size_and_bytes(2_516_582)));
+        assert!(card.iter().any(|(_, v)| *v == format::size(2_516_582)), "{card:?}");
     }
 
     #[test]
@@ -1765,5 +2141,88 @@ mod tests {
         let ts_vid = (stream_path.to_path_buf(), true);
         assert_eq!(super::category_for_ts(stream_path, &stream, Some(&ts_vid)), super::Category::Video);
         assert!(super::is_playable_entry(stream_path, &stream, Some(&ts_vid)));
+    }
+
+    #[test]
+    fn adb_preview_parent_dir_keeps_valid_adb_url_and_device_location() {
+        use std::path::PathBuf;
+        assert_eq!(super::preview_parent_dir(Path::new("adb://29f1c4d5")), PathBuf::from("adb://"));
+        assert_eq!(super::preview_parent_dir(&Path::new("adb://").join("29f1c4d5")), PathBuf::from("adb://"));
+        assert_eq!(super::preview_parent_dir(Path::new("adb://29f1c4d5/sdcard")), PathBuf::from("adb://29f1c4d5/"));
+        assert_eq!(
+            super::preview_parent_dir(&Path::new("adb://29f1c4d5/sdcard/Download").join("doc.pdf")),
+            PathBuf::from("adb://29f1c4d5/sdcard/Download")
+        );
+
+        let dev = Entry::new("29f1c4d5", EntryKind::Dir, 0, 0, 0, rf_core::attrs::DIRECTORY);
+        let rows = item_property_rows(&Path::new("adb://").join("29f1c4d5"), &dev, None, &[]);
+        assert!(rows.iter().any(|(_, v)| v == "adb://"), "device Location must be adb://, got {rows:?}");
+        assert!(!rows.iter().any(|(_, v)| v == "adb:"), "must not strip // into adb:");
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::{EDIT_LIMIT, editable_file, encode_editable, read_editable};
+    use rf_core::{Entry, EntryKind};
+    use std::path::{Path, PathBuf};
+
+    // The save must give back the file's own shape (issue 2205): BOM and CRLF where they were, no
+    // other byte moved, so a file edited in the pane is the file the user opened, not a rewrite.
+    #[test]
+    fn a_save_restores_the_bom_and_crlf_it_loaded() {
+        let dir = std::env::temp_dir().join("rf-preview-edit-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("note.txt");
+        std::fs::write(&path, [0xEF, 0xBB, 0xBF]).unwrap();
+        std::fs::write(&path, [0xEF, 0xBB, 0xBF].into_iter().chain(b"one\r\ntwo\r\n".iter().copied()).collect::<Vec<_>>()).unwrap();
+        let (text, bom, crlf) = read_editable(&path).expect("a UTF-8 note reads");
+        assert_eq!(text, "one\ntwo\n");
+        assert!(bom && crlf);
+        std::fs::write(&path, encode_editable("one\nTWO\nthree\n", bom, crlf)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0xEF, 0xBB, 0xBF].into_iter().chain(b"one\r\nTWO\r\nthree\r\n".iter().copied()).collect::<Vec<_>>());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    // A legacy-ANSI file must never reach the editor (issue 2205): a lossy decode saved back would
+    // change bytes the user never typed, so it stays a read-only preview.
+    #[test]
+    fn a_non_utf8_file_never_reaches_the_editor() {
+        let dir = std::env::temp_dir().join("rf-preview-edit-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("ansi.txt");
+        std::fs::write(&path, [0xFE, 0xFF, b'a']).unwrap();
+        assert!(read_editable(&path).is_none());
+        let bin = dir.join("binary.txt");
+        std::fs::write(&bin, [0x00, 0x01, 0x02, b'x']).unwrap();
+        assert!(read_editable(&bin).is_none());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&bin);
+    }
+
+    // The gate is the whole promise (issue 2205): off by default, Markdown/text only, a real
+    // writable local file, small enough that the whole text belongs in the box.
+    #[test]
+    fn only_md_and_txt_are_editable_and_only_when_the_setting_allows() {
+        let dir = Path::new(r"C:\parent");
+        let mk = |name: &str, kind, size| {
+            let mut e = Entry::new(name, kind, size, 0, 0, 0);
+            e.ext = name.rsplit('.').next().unwrap_or("").into();
+            e
+        };
+        let md = mk("a.md", EntryKind::File, 10);
+        let txt = mk("a.txt", EntryKind::File, 10);
+        let csv = mk("a.csv", EntryKind::File, 10);
+        let big = mk("big.md", EntryKind::File, EDIT_LIMIT + 1);
+        let folder = mk("f", EntryKind::Dir, 0);
+        assert!(!editable_file(&dir.join("a.md"), &md, false), "off by default");
+        assert!(editable_file(&dir.join("a.md"), &md, true));
+        assert!(editable_file(&dir.join("a.txt"), &txt, true));
+        assert!(!editable_file(&dir.join("a.csv"), &csv, true), "a table is not an editor");
+        assert!(!editable_file(&dir.join("big.md"), &big, true), "bigger than the box: read-only");
+        assert!(!editable_file(&dir.join("f"), &folder, true));
+        let mut ro = mk("ro.md", EntryKind::File, 10);
+        ro.attrs = rf_core::attrs::READONLY;
+        assert!(!editable_file(&dir.join("ro.md"), &ro, true), "a read-only file stays read-only");
     }
 }

@@ -70,6 +70,9 @@ const RESULTS_TOP: f32 = page::TOP_PAD + page::SEARCH_H + page::SECTION_GAP;
 const OUTCOME_WAIT: Duration = Duration::from_millis(300);
 /// How long clicks and Enter are ignored after a click removed a menu or answered the question.
 const QUIET: Duration = Duration::from_millis(350);
+/// How long an opening panel stays unseen while its glass starts (issue 2147). The engine draws its first frame well within this; if it
+/// has not by then, the panel shows with its plain fill as before (a slow or stuck engine must not keep the panel away).
+const GLASS_GRACE: Duration = Duration::from_millis(250);
 /// A row of "Tüm uygulamalar" and a letter header have the same height (the virtual list needs equal rows).
 const ROW_H: f32 = 40.0;
 const RESULT_H: f32 = 46.0;
@@ -372,6 +375,9 @@ pub fn dock_pin_state(app: &rf_win::dock::DockApp, cx: &App) -> Option<bool> {
 /// Pins (or unpins) an app of the dock in this Start: in the open view's list when it has read its pins, else in the file, which
 /// the view reads when it opens.
 pub fn pin_dock_app(app: rf_win::dock::DockApp, pin: bool, cx: &mut App) {
+    // (an open view whose app list does not hold this app yet is no dead end: the fallback below re-reads the list and
+    // the pin file, exactly as when no view is open)
+    let mut done = false;
     if let Some(view) = super::panel::view(cx).filter(|v| v.read(cx).pins_loaded) {
         view.update(cx, |s, cx| {
             let Some(i) = startpins::app_for_dock(&app, &s.apps) else { return };
@@ -381,9 +387,12 @@ pub fn pin_dock_app(app: rf_win::dock::DockApp, pin: bool, cx: &mut App) {
             }
             s.rebuild_pin_cells();
             save_pins(s.pins.clone());
+            done = true;
             cx.notify();
         });
-        return;
+        if done {
+            return;
+        }
     }
     std::thread::spawn(move || {
         let apps = quick_search::apps();
@@ -1642,15 +1651,41 @@ impl Render for StartView {
         // The island's glass is growing into this panel (the setting "Paneller adalardan büyüyerek açılsın"): the motion decides what is seen
         // (the glass's shape, the content's opacity, the field's place) and the panel's own 120 ms easing stays out of it.
         let grown = super::grow_host::view_frame(PanelId::START, cx);
+        // (issue 2147: the panel opened as a solid plain panel and turned into glass a moment later, a flicker on every open. The plain
+        // fill is for a glass that cannot start; while it is only starting the panel is not shown at all, for at most GLASS_GRACE, and
+        // its easing in starts when the glass is there. The engine is looked at here, every frame, not only by the 50 ms watch.)
+        let glass_due = grown.is_none()
+            && self.open()
+            && !super::look::plain()
+            && !super::look::popup_no_glass()
+            && crate::settings::glass_available();
+        let waiting = glass_due
+            && match self.popup.as_mut() {
+                // (looked at only while it starts: a running glass is left to the watch)
+                Some(g) => g.still_starting(GLASS_GRACE) && {
+                    g.tick();
+                    g.still_starting(GLASS_GRACE)
+                },
+                // (shown, the glass not asked for yet: `on_shown` comes right after the window is on the screen)
+                None => self.anim.is_some_and(|(t, opening)| opening && t.elapsed() < GLASS_GRACE),
+            };
         // (whether the plain fill is whole: while the glass grows, the engine's own report at this frame decides, not this view's watch,
         // which is up to 50 ms late and used to paint one opaque dark frame at the start of the motion, see `Run::wash`)
         let plain = grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain);
-        let fill = glass_watch::dock_panel_fill(dark, plain);
+        let mut fill = glass_watch::dock_panel_fill(dark, plain);
+        if waiting {
+            fill.a = 0.0;
+            if self.popup.is_some() {
+                self.anim = Some((Instant::now(), true));
+            }
+            window.request_animation_frame();
+        }
         let frame = match (self.anim, grown) {
             (_, Some(_)) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
             (Some((t, opening)), None) => geo::frame(t.elapsed().as_millis() as u32, opening, crate::settings::animations()),
             (None, None) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
         };
+        let frame = if waiting { geo::Frame { opacity: 0.0, ..frame } } else { frame };
         if !frame.done || grown.is_some_and(|g| g.moving) {
             window.request_animation_frame();
         }

@@ -13,6 +13,7 @@ use rf_win::sysstatus::toggles::PowerMode;
 use rf_win::sysstatus::media::{MediaSession, Timeline};
 use rf_win::sysstatus::network::{DnsOwner, Link, NetworkGlyph, NetworkSnapshot, Reach, dns_owner, router_page, wifi_steps};
 use rf_win::sysstatus::power::BatterySnapshot;
+use rf_win::sysstatus::vpn::{Profile, Snapshot, State};
 use rf_win::sysstatus::wifi::{Listing, WifiSnapshot};
 
 // ------------------------------------------------------------------ measures (logical px)
@@ -61,6 +62,7 @@ pub enum Tile {
     Wifi,
     Network,
     Bluetooth,
+    Vpn,
     Battery,
 }
 
@@ -111,6 +113,7 @@ pub enum Detail {
     /// A tile's own list: opens out DOWNWARDS from the tiles.
     Wifi,
     Bluetooth,
+    Vpn,
     Network,
 }
 
@@ -126,6 +129,7 @@ pub fn detail_of(tile: Tile) -> Option<Detail> {
     match tile {
         Tile::Wifi => Some(Detail::Wifi),
         Tile::Bluetooth => Some(Detail::Bluetooth),
+        Tile::Vpn => Some(Detail::Vpn),
         Tile::Network => Some(Detail::Network),
         Tile::Battery => None,
     }
@@ -245,17 +249,20 @@ fn base(s: &Shown) -> Vec<Section> {
 pub fn layout(s: &Shown) -> Layout {
     let mut all = base(s);
     let owner = s.detail.and_then(|(d, rows)| {
+        // The tray can open VPN independently, even with every tile hidden (#2097).
+        if d == Detail::Vpn && s.tiles == 0 {
+            return Some((d, rows, usize::from(s.in_use)));
+        }
         // (the outputs and the inputs both open out of the sound card, which has the speaker and the microphone)
         let at = all.iter().position(|sec| if d.upwards() { *sec == Section::Sound } else { matches!(sec, Section::Tiles(_)) })?;
-        Some((d, rows, at))
+        Some((d, rows, if d.upwards() { at } else { at + 1 }))
     });
-    let Some((kind, rows, at)) = owner else {
+    let Some((kind, rows, cut)) = owner else {
         return Layout { before: all, area: None, after: vec![Section::Bottom] };
     };
     let upwards = kind.upwards();
     // (upwards: everything above the owner is covered and the owner leads what stays; downwards: the owner stays above and
     // everything under it is covered)
-    let cut = if upwards { at } else { at + 1 };
     let tail = all.split_off(cut);
     let (before, covered, mut after) = if upwards { (Vec::new(), all, tail) } else { (all, tail, Vec::new()) };
     after.push(Section::Bottom);
@@ -371,7 +378,7 @@ pub fn detail_rows(d: Detail, audio: Option<&AudioSnapshot>, mic: Option<&AudioS
         Detail::Outputs => audio.map_or(0, |a| a.devices.len()) + 1,
         Detail::Inputs => mic.map_or(0, |a| a.devices.len()) + 1,
         // (the programs' rows are the panel's own to count: `mixer_rows`)
-        Detail::Mixer => 0,
+        Detail::Mixer | Detail::Vpn => 0,
         Detail::Wifi => match wifi {
             Some(w) if w.power == Power::On && w.listing == Listing::Denied => 3,
             Some(w) if w.power == Power::On && !w.networks.is_empty() => w.networks.len() + 1,
@@ -519,6 +526,8 @@ pub enum Quick {
     Airplane,
     Project,
     Cast,
+    /// The touch keyboard (issue 2418), on a PC with a touch screen only.
+    Keyboard,
 }
 
 /// What the three switching buttons are at now.
@@ -528,10 +537,12 @@ pub struct QuickState {
     pub awake: bool,
     /// `None`: Windows tells no power mode here, and there is no such button.
     pub power: Option<PowerMode>,
+    /// The PC has a touch screen: the touch keyboard's button is there.
+    pub touch: bool,
 }
 
 impl Quick {
-    pub const ALL: [Quick; 8] = [Quick::Dark, Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project, Quick::Cast];
+    pub const ALL: [Quick; 9] = [Quick::Dark, Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project, Quick::Cast, Quick::Keyboard];
 
     /// Its name in the settings' list of what is hidden.
     pub fn key(self) -> &'static str {
@@ -544,6 +555,7 @@ impl Quick {
             Quick::Airplane => "quick.airplane",
             Quick::Project => "quick.project",
             Quick::Cast => "quick.cast",
+            Quick::Keyboard => "quick.keyboard",
         }
     }
 
@@ -557,6 +569,7 @@ impl Quick {
             Quick::Airplane => "Uçak modu",
             Quick::Project => "Yansıt",
             Quick::Cast => "Yayınla",
+            Quick::Keyboard => "Dokunmatik klavye",
         })
     }
 
@@ -568,7 +581,7 @@ impl Quick {
             Quick::Focus => Some("ms-settings:notifications"),
             Quick::Airplane => Some("ms-settings:network-airplanemode"),
             Quick::Cast => Some("ms-settings-connectabledevices:devicediscovery"),
-            Quick::Dark | Quick::Awake | Quick::Power | Quick::Project => None,
+            Quick::Dark | Quick::Awake | Quick::Power | Quick::Project | Quick::Keyboard => None,
         }
     }
 
@@ -586,6 +599,7 @@ impl Quick {
             Quick::Airplane => L::Plane,
             Quick::Project => L::Projector,
             Quick::Cast => L::Cast,
+            Quick::Keyboard => L::Keyboard,
         }
     }
 
@@ -612,11 +626,12 @@ impl Quick {
 
 /// The parts of the panel that can be hidden (Settings > Dock), by their names in the settings' list. The quick buttons are hidden
 /// one by one with [`Quick::key`], or all at once with "quick".
-pub const PARTS: [&str; 10] = ["wifi", "bluetooth", "network", "battery", "quick", "inuse", "media", "sound", "mic", "brightness"];
+pub const PARTS: [&str; 11] = ["wifi", "bluetooth", "network", "vpn", "battery", "quick", "inuse", "media", "sound", "mic", "brightness"];
 
 pub fn part_name(key: &str, w: Words) -> &'static str {
     (w.tr)(match key {
         // (the two that are names, the same in every language)
+        "vpn" => return "VPN",
         "wifi" => return "Wi-Fi",
         "bluetooth" => return "Bluetooth",
         "network" => "Ağ",
@@ -635,7 +650,7 @@ pub fn quick_buttons(hidden: &dyn Fn(&str) -> bool, s: &QuickState) -> Vec<Quick
     if hidden("quick") {
         return Vec::new();
     }
-    Quick::ALL.into_iter().filter(|q| !hidden(q.key()) && (*q != Quick::Power || s.power.is_some())).collect()
+    Quick::ALL.into_iter().filter(|q| !hidden(q.key()) && (*q != Quick::Power || s.power.is_some()) && (*q != Quick::Keyboard || s.touch)).collect()
 }
 
 /// The settings' list of what is hidden with `key` hidden or shown again: each name once, the parts first and then the buttons,
@@ -679,6 +694,51 @@ pub struct TileText {
     pub title: String,
     pub subtitle: String,
     pub active: bool,
+}
+
+pub fn vpn_icon(s: Option<&Snapshot>) -> L {
+    match s {
+        Some(s) if s.profiles.iter().any(Profile::busy) => L::ShieldEllipsis,
+        Some(s) if s.profiles.iter().any(Profile::active) => L::ShieldLock,
+        Some(s) if s.error.is_some() || s.profiles.iter().any(|p| p.error.is_some()) => L::ShieldAlert,
+        _ => L::Shield,
+    }
+}
+
+pub fn vpn_text(s: Option<&Snapshot>, tooltip: bool, w: Words) -> TileText {
+    let profiles = s.map_or(&[][..], |s| s.profiles.as_slice());
+    let names: Vec<_> = profiles.iter().filter(|p| p.active()).map(Profile::name).collect();
+    let progress = profiles.iter().find(|p| p.busy()).map(|p| match p.state {
+        State::Connecting => (w.tr)("Bağlanıyor…"),
+        _ => (w.tr)("Bağlantı kesiliyor…"),
+    });
+    let subtitle = if tooltip && !names.is_empty() {
+        let mut list = names.join(", ");
+        if let Some(label) = progress {
+            list.push_str(&format!(" · {label}"));
+        }
+        list
+    } else if let Some(label) = progress {
+        label.into()
+    } else if names.len() > 1 {
+        format!("{} +{}", names[0], names.len() - 1)
+    } else if let Some(name) = names.first() {
+        name.to_string()
+    } else if s.is_none() {
+        (w.tr)("Yükleniyor…").into()
+    } else if profiles.iter().any(Profile::needs_sign_in) {
+        (w.tr)("Oturum açın").into()
+    } else if s.is_some_and(|s| s.error.is_some()) || profiles.iter().any(|p| p.error.is_some()) {
+        (w.tr)("VPN ayarlarını kontrol edin").into()
+    } else {
+        (w.tr)("Bağlı değil").into()
+    };
+    TileText { title: "VPN".into(), subtitle, active: !names.is_empty() }
+}
+
+pub fn vpn_rows(s: Option<&Snapshot>) -> usize {
+    let count = s.map_or(0, |s| s.profiles.len() + s.profiles.iter().filter(|p| p.error.is_some()).count() + usize::from(s.error.is_some()));
+    count.max(1) + 1
 }
 
 /// How strong a Wi-Fi signal is, in a word (Windows' 0 to 5 bars).
@@ -1436,19 +1496,21 @@ mod tests {
     #[test]
     fn the_quick_buttons_are_the_ones_not_hidden_and_say_what_they_are_at() {
         let none = |_: &str| false;
-        let state = QuickState { dark: true, awake: false, power: Some(PowerMode::Balanced) };
+        let state = QuickState { dark: true, awake: false, power: Some(PowerMode::Balanced), touch: true };
         assert_eq!(quick_buttons(&none, &state), Quick::ALL);
+        // (issue 2418) no touch screen: no touch keyboard button
+        assert!(!quick_buttons(&none, &QuickState { touch: false, ..state }).contains(&Quick::Keyboard));
         // no power mode told by Windows: no such button
         let no_power = QuickState { power: None, ..state };
         assert!(!quick_buttons(&none, &no_power).contains(&Quick::Power));
-        assert_eq!(quick_buttons(&none, &no_power).len(), 7);
+        assert_eq!(quick_buttons(&none, &no_power).len(), 8);
         // hidden one by one, or the whole row
         let some = |k: &str| k == "quick.cast" || k == "quick.dark";
-        assert_eq!(quick_buttons(&some, &state), [Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project]);
+        assert_eq!(quick_buttons(&some, &state), [Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project, Quick::Keyboard]);
         assert!(quick_buttons(&|k| k == "quick", &state).is_empty());
         // lit, symbol and words
         assert!(Quick::Dark.lit(&state) && !Quick::Awake.lit(&state) && !Quick::Power.lit(&state) && !Quick::Cast.lit(&state));
-        let fast = QuickState { power: Some(PowerMode::Performance), awake: true, dark: false };
+        let fast = QuickState { power: Some(PowerMode::Performance), awake: true, dark: false, touch: false };
         assert!(Quick::Power.lit(&fast) && Quick::Awake.lit(&fast) && !Quick::Dark.lit(&fast));
         assert_eq!([Quick::Power.icon(&state), Quick::Power.icon(&fast), Quick::Power.icon(&QuickState { power: Some(PowerMode::Efficiency), ..state })], [L::Gauge, L::Zap, L::Leaf]);
         assert_eq!(Quick::Power.tip(&state, TR), "Güç modu: dengeli");
@@ -1467,6 +1529,21 @@ mod tests {
         for part in PARTS {
             assert!(!part_name(part, TR).is_empty() && !part_name(part, EN).is_empty(), "{part}");
         }
+    }
+
+    #[test]
+    fn vpn_has_a_detail_and_separate_visibility() {
+        assert_eq!(detail_of(Tile::Vpn), Some(Detail::Vpn));
+        let hidden = Shown { detail: Some((Detail::Vpn, 2)), ..Default::default() };
+        let open = layout(&hidden);
+        assert!(open.before.is_empty());
+        assert_eq!(open.area.unwrap().kind, Detail::Vpn);
+        assert_eq!(vpn_text(None, false, EN).subtitle, "Loading…");
+        assert_eq!(vpn_text(Some(&Snapshot::default()), true, EN).subtitle, "Not connected");
+        assert_eq!(vpn_rows(None), 2);
+        assert_eq!(vpn_rows(Some(&Snapshot::default())), 2);
+        assert_eq!(with_hidden(&[], "vpn", true), ["vpn"]);
+        assert!(with_hidden(&["vpn".into()], "vpn", false).is_empty());
     }
 
     #[test]

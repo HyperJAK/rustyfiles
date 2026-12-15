@@ -197,6 +197,11 @@ pub struct LinkFacts {
     pub icon_index: i32,
 }
 
+/// The AppUserModelID a shortcut gives the app it starts, when it names one. Blocks (the shell): a worker thread.
+pub fn link_aumid(path: &Path) -> Option<String> {
+    read_link(path)?.aumid.filter(|a| !a.trim().is_empty())
+}
+
 pub(crate) fn read_link(path: &Path) -> Option<LinkFacts> {
     use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};

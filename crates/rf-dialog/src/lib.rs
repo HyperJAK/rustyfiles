@@ -335,6 +335,11 @@ mod com {
                 .or_else(|| st.default_folder.clone())
                 .or(file_dir)
                 .or_else(|| unsafe { self.real.GetFolder() }.ok().and_then(|item| item_path(&item)));
+            // a folder that has gone (a drive that is not connected, a folder deleted since the app remembered it) would make the
+            // picker fail to open: start in the nearest folder that exists, as Windows' own dialog does (issue 589)
+            let folder = folder.and_then(|f| {
+                crate::proto::nearest_existing_folder(std::path::Path::new(&f), &|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
+            });
             Request {
                 mode,
                 multi: st.options.0 & FOS_ALLOWMULTISELECT.0 != 0,
@@ -413,9 +418,18 @@ mod com {
             }
             let _shown = Shown(&self.st);
             let off = std::env::var_os("RUSTYFILES_DIALOG_OFF").is_some();
-            if off || self.st.borrow().customized {
-                crate::log(&format!("show: Windows' dialog (customized={})", self.st.borrow().customized));
+            let customized = self.st.borrow().customized;
+            // (issue 735: a program the user named in Settings gets rustyfiles' window even with options of its own; they keep the
+            // values the program gave them, as Windows' dialog set up as the app asked has them)
+            let custom_listed = || {
+                crate::proto::custom_apps_path().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| crate::proto::windows_app_listed(&t, &exe_name()))
+            };
+            if off || (customized && !custom_listed()) {
+                crate::log(&format!("show: Windows' dialog (customized={customized})"));
                 return unsafe { self.real.Show(Some(owner)) };
+            }
+            if customized {
+                crate::log("show: customized, rustyfiles' window anyway (the program is listed in Settings)");
             }
             let folder_label = self.folder_label();
             let mut req = self.request(owner);
@@ -466,25 +480,33 @@ mod com {
                 crate::log(&format!("show: no answer from rustyfiles ({:?}), Windows' dialog", req.mode));
                 return unsafe { self.real.Show(Some(owner)) };
             };
-            if resp.windows {
-                // "Use Windows' dialog for this app": this time already (later ones are not wrapped at all, see the factory)
-                crate::log("show: the user chose Windows' dialog for this app");
-                return unsafe { self.real.Show(Some(owner)) };
-            }
-            if !resp.ok || resp.paths.is_empty() {
-                crate::log("show: cancelled");
-                return Err(ERROR_CANCELLED.to_hresult().into());
+            // A cancel is only the user's dismissal, and a success with no path is no answer at all (see `proto::pick_end`):
+            // neither may drop a selection as ERROR_CANCELLED (issue 2251).
+            match crate::proto::pick_end(Some(&resp), false) {
+                crate::proto::PickEnd::Windows => {
+                    if resp.windows {
+                        // "Use Windows' dialog for this app": this time already (later ones are not wrapped at all, see the factory)
+                        crate::log("show: the user chose Windows' dialog for this app");
+                    } else {
+                        crate::log("show: the answer named no file, Windows' dialog");
+                    }
+                    return unsafe { self.real.Show(Some(owner)) };
+                }
+                crate::proto::PickEnd::Cancelled => {
+                    crate::log("show: cancelled");
+                    return Err(ERROR_CANCELLED.to_hresult().into());
+                }
+                _ => {}
             }
             crate::log(&format!("show: {:?} picked {} item(s), {} event sink(s)", req.mode, resp.paths.len(), self.st.borrow().sinks.len()));
             {
                 let mut st = self.st.borrow_mut();
                 st.type_index = resp.filter_index.max(1);
                 st.file_name = std::path::Path::new(&resp.paths[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                st.result = Some(resp.paths);
+                st.result = Some(resp.paths.clone());
             }
-            // The app may still refuse the choice: only S_FALSE from OnFileOk does that (it ends
-            // our dialog as cancelled). Anything else accepts, as in Windows' dialog: Chrome's
-            // sinks answer E_NOTIMPL, which windows-rs would report as an error.
+            // The app may still refuse the choice: only S_FALSE from OnFileOk does that. Anything else accepts, as in Windows'
+            // dialog: Chrome's sinks answer E_NOTIMPL, which windows-rs would report as an error.
             let me: IFileDialog = self.to_interface::<IFileOpenDialog>().cast()?;
             let sinks: Vec<IFileDialogEvents> = self.st.borrow().sinks.iter().map(|(_, s)| s.clone()).collect();
             // The folder the pick was made in is told first, as Windows' dialog tells every folder it goes to (OnFolderChanging).
@@ -504,6 +526,7 @@ mod com {
                     let _ = unsafe { (Interface::vtable(s).OnFolderChanging)(Interface::as_raw(s), Interface::as_raw(&me), Interface::as_raw(&item)) };
                 }
             }
+            let mut refused = false;
             for s in sinks {
                 let ok = || unsafe { (Interface::vtable(&s).OnFileOk)(Interface::as_raw(&s), Interface::as_raw(&me)) };
                 let mut hr = ok();
@@ -516,12 +539,18 @@ mod com {
                 }
                 if hr == S_FALSE {
                     crate::log("show: the app refused the choice in OnFileOk (S_FALSE)");
-                    self.st.borrow_mut().result = None;
-                    return Err(ERROR_CANCELLED.to_hresult().into());
+                    refused = true;
+                    break;
                 }
                 if hr != S_OK {
                     crate::log(&format!("show: OnFileOk answered {hr:?}, taken as accepted"));
                 }
+            }
+            if crate::proto::pick_end(Some(&resp), refused) == crate::proto::PickEnd::Refused {
+                // Windows' dialog stays open on a refusal: the pick is not ended as the user's cancel
+                self.st.borrow_mut().result = None;
+                crate::log("show: the app refused the pick, Windows' dialog");
+                return unsafe { self.real.Show(Some(owner)) };
             }
             Ok(())
         }
@@ -1262,10 +1291,13 @@ mod com {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
             let d = Dialog::new(true).unwrap();
-            let full_file = std::path::PathBuf::from(r"C:\Projects\AE\project.aep");
+            // (a folder that exists: one that has gone now starts in its nearest existing parent, issue 589)
+            let dir = std::env::temp_dir().join("rf-dialog-test").join("AE");
+            let _ = std::fs::create_dir_all(&dir);
+            let full_file = dir.join("project.aep");
             d.st.borrow_mut().file_name = full_file.to_string_lossy().into_owned();
             let req = d.request(HWND::default());
-            assert_eq!(req.folder, Some(r"C:\Projects\AE".to_string()));
+            assert_eq!(req.folder, Some(dir.to_string_lossy().into_owned()));
             assert_eq!(req.file_name, "project.aep");
         }
     }

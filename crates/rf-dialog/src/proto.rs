@@ -106,6 +106,28 @@ pub fn windows_apps_text(apps: &[String]) -> String {
     out
 }
 
+/// The programs whose Open / Save windows rustyfiles shows even when the program adds options of its own to the dialog (a check
+/// box, a drop-down): one program name per line, as in [`windows_apps_path`]'s file. The DLL reads it with [`windows_app_listed`].
+///
+/// WHY (issues 735, 1190, 1908, 2563: Edge's upload dialog, Excel's Open and Save, InDesign's Relink fell back to Windows' dialog
+/// with "customized=true"). rustyfiles' window cannot draw the app's own options, so such a dialog is Windows' by default; a user
+/// who does not need those options can name the program here, and the options then keep the values the app gave them.
+pub fn custom_apps_path() -> Option<std::path::PathBuf> {
+    windows_apps_path().map(|p| p.with_file_name(CUSTOM_APPS_FILE))
+}
+
+pub const CUSTOM_APPS_FILE: &str = "dialog-custom-apps.txt";
+
+/// The text of [`custom_apps_path`]'s file for these programs.
+pub fn custom_apps_text(apps: &[String]) -> String {
+    let mut out = String::from("# Programs whose Open / Save windows are rustyfiles' even with options of their own. Written by rustyfiles from Settings > Advanced.\n");
+    for a in apps {
+        out.push_str(a.trim());
+        out.push('\n');
+    }
+    out
+}
+
 pub fn write_msg<T: Serialize>(w: &mut impl Write, msg: &T) -> std::io::Result<()> {
     let body = serde_json::to_vec(msg)?;
     w.write_all(&(body.len() as u32).to_le_bytes())?;
@@ -165,6 +187,47 @@ pub fn first_ext(spec: &str) -> Option<String> {
     spec.split(';').map(str::trim).find_map(|p| p.strip_prefix("*.").filter(|e| !e.is_empty() && !e.contains(['*', '?'])).map(str::to_string))
 }
 
+/// The nearest folder at or above `folder` that exists, `None` when none of them does: what a dialog starts in when the app asks
+/// for a folder that has gone (a drive that is not connected, a folder deleted since the app remembered it) instead of failing to
+/// open. Windows' own dialog does the same (issue 589). `is_dir` is the disk's answer, given as an argument so that a test needs no
+/// real folders.
+pub fn nearest_existing_folder(folder: &std::path::Path, is_dir: &dyn Fn(&std::path::Path) -> bool) -> Option<std::path::PathBuf> {
+    folder.ancestors().find(|a| !a.as_os_str().is_empty() && is_dir(a)).map(std::path::Path::to_path_buf)
+}
+
+/// How one pick ends, as the dialog's `Show` sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickEnd {
+    /// The app took the pick: the dialog returns it.
+    Taken,
+    /// The app's OnFileOk refused it (S_FALSE): Windows' dialog stays open, so it is asked again.
+    Refused,
+    /// The user dismissed the dialog.
+    Cancelled,
+    /// rustyfiles cannot answer: Windows' own dialog.
+    Windows,
+}
+
+/// The end of one pick: what the picker answered (`None`: it could not be reached or broke off),
+/// and whether a sink refused the choice in OnFileOk.
+///
+/// WHY (issue 2251, Claude desktop: the Open dialog closed and the app got no file): a refused
+/// pick, and a success that named no path, both ended as the user's own Cancel. `Show` returned
+/// ERROR_CANCELLED, the caller could not tell that from a dismissal, and the selection was
+/// dropped without a word. A cancel is only a cancel when the picker says so: a refused pick is
+/// asked again (Windows' dialog stays open on S_FALSE) and a success with no path falls back to
+/// Windows' dialog.
+pub fn pick_end(answer: Option<&Response>, refused: bool) -> PickEnd {
+    match answer {
+        None => PickEnd::Windows,
+        Some(r) if r.windows => PickEnd::Windows,
+        Some(r) if !r.ok => PickEnd::Cancelled,
+        Some(r) if r.paths.is_empty() => PickEnd::Windows,
+        Some(_) if refused => PickEnd::Refused,
+        Some(_) => PickEnd::Taken,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Issue 371: the per-app list, as the DLL reads it.
@@ -176,6 +239,19 @@ mod tests {
         assert!(!super::windows_app_listed(&text, "notepad.exe"));
         assert!(!super::windows_app_listed(&text, ""), "an app that did not say its name is never listed");
         assert!(!super::windows_app_listed("# myapp.exe\n", "myapp.exe"), "a comment is not a name");
+    }
+
+    /// Issue 735: the list of programs whose customized dialogs are rustyfiles' anyway is read the same way, from a file of its own.
+    #[test]
+    fn the_custom_dialog_list_is_a_file_of_its_own_read_the_same_way() {
+        let text = super::custom_apps_text(&["msedge.exe".into(), "EXCEL.EXE".into()]);
+        assert!(super::windows_app_listed(&text, "MSEDGE.exe"));
+        assert!(super::windows_app_listed(&text, "excel.exe"));
+        assert!(!super::windows_app_listed(&text, "chrome.exe"));
+        if let (Some(a), Some(b)) = (super::windows_apps_path(), super::custom_apps_path()) {
+            assert_eq!(a.parent(), b.parent());
+            assert_ne!(a, b);
+        }
     }
 
     use super::*;
@@ -239,6 +315,22 @@ mod tests {
         assert_eq!(read_msg::<Request>(&mut buf.as_slice()).unwrap(), r);
     }
 
+    /// Issue 2251: "cancelled" is only the user's dismissal. A pick the app refused in OnFileOk is
+    /// asked again (Windows' dialog stays open), and a success that names no path is no answer at
+    /// all, never a cancel that drops the selection.
+    #[test]
+    fn a_cancel_is_only_the_users_dismissal() {
+        let picked = Response { ok: true, paths: vec![r"C:\Users\me\a.txt".into()], filter_index: 1, windows: false };
+        assert_eq!(pick_end(Some(&picked), false), PickEnd::Taken);
+        assert_eq!(pick_end(Some(&picked), true), PickEnd::Refused, "OnFileOk refused it: asked again, not cancelled");
+        let empty = Response { paths: Vec::new(), ..picked.clone() };
+        assert_eq!(pick_end(Some(&empty), false), PickEnd::Windows, "a success with no path is no answer, not a cancel");
+        let cancelled = Response { ok: false, paths: Vec::new(), filter_index: 1, windows: false };
+        assert_eq!(pick_end(Some(&cancelled), false), PickEnd::Cancelled);
+        assert_eq!(pick_end(None, false), PickEnd::Windows, "no answer: Windows' dialog");
+        assert_eq!(pick_end(Some(&Response { windows: true, ..Default::default() }), false), PickEnd::Windows, "the user chose Windows' dialog");
+    }
+
     #[test]
     fn patterns() {
         assert!(matches("*.txt;*.md", "Notlar.MD"));
@@ -248,5 +340,17 @@ mod tests {
         assert!(!matches("rapor-??.pdf", "rapor-1.pdf"));
         assert_eq!(first_ext("*.jpg;*.jpeg"), Some("jpg".into()));
         assert_eq!(first_ext("*.*"), None);
+    }
+
+    /// Issue 589: the app asks for a folder on a drive that is not connected, and the picker failed to open instead of starting
+    /// somewhere that exists, as Windows' own dialog does.
+    #[test]
+    fn a_folder_that_is_gone_starts_in_the_nearest_one_that_exists() {
+        use std::path::{Path, PathBuf};
+        let existing = |p: &Path| matches!(p.to_str(), Some("a") | Some("a/b"));
+        assert_eq!(nearest_existing_folder(Path::new("a/b/c/d"), &existing), Some(PathBuf::from("a/b")));
+        assert_eq!(nearest_existing_folder(Path::new("a/b"), &existing), Some(PathBuf::from("a/b")));
+        assert_eq!(nearest_existing_folder(Path::new("x/y"), &existing), None, "nothing above it exists");
+        assert_eq!(nearest_existing_folder(Path::new(""), &existing), None);
     }
 }

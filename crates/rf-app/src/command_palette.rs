@@ -48,6 +48,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Tüm sekmeleri kapat", "", L::X, CloseAllTabs),
         cmd!("Kapatılan sekmeyi yeniden aç", "Ctrl+Shift+T", L::RotateCcw, ReopenClosedTab),
         cmd!("Yeni klasör", "Ctrl+Shift+N", L::FolderPlus, NewFolder),
+        cmd!("Birden çok klasör oluştur", "", L::FolderPlus, NewFolders),
         cmd!("Yeni metin belgesi", "", L::FilePlus, NewTextFile),
         cmd!("Bağlantıdan indir…", "", L::Download, DownloadFromLink),
         cmd!("Yenile", "F5", L::RotateCw, Refresh),

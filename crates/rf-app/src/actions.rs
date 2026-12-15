@@ -62,6 +62,7 @@ gpui_kit::actions!(
         MoveToOtherPane,
         RenameItem,
         NewFolder,
+        NewFolders,
         NewTextFile,
         DownloadFromLink,
         ShowContextMenu,

@@ -68,9 +68,10 @@ pub(crate) fn surface(mode: TransferProgress, status_bar_on: bool, picker: bool)
 /// Whether a conflict question opens its dialog at once. With a strip or a card in the
 /// window the work started from the question is on them. The dialog opens only from the
 /// choose button there. Work started on the desktop has no strip or card to ask on. The
-/// same holds for the Status Center setting and for work with no asking window at all.
-pub(crate) fn question_in_dialog(mode: TransferProgress, asking_window: bool) -> bool {
-    mode == TransferProgress::StatusCenter || !asking_window
+/// same holds for the Status Center setting and for work with no asking window at all, and for the switch that asks every
+/// such question in the dialog (`always`, issue 1524: the strip's question was too small).
+pub(crate) fn question_in_dialog(mode: TransferProgress, asking_window: bool, always: bool) -> bool {
+    always || mode == TransferProgress::StatusCenter || !asking_window
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -352,16 +353,16 @@ fn failure_text(v: &OpView) -> String {
 // ---------------------------------------------------------------------------------------------
 
 /// What the strip would show now (the window shows its status bar for it even on Home).
-pub(crate) fn strip_due(ops: &Entity<Ops>, cx: &App) -> bool {
-    let views = ops.read(cx).views();
+pub(crate) fn strip_due(ops: &Entity<Ops>, window: AnyWindowHandle, cx: &App) -> bool {
+    let views = ops.read(cx).views_for(window, &cx.windows());
     let briefs: Vec<xfer::Brief> = views.iter().map(|v| v.brief).collect();
     xfer::strip_pick(&briefs) != Strip::Nothing
 }
 
 /// The strip for the newest running operation (or a question, or an unseen failure), `avail`
 /// pixels wide: the middle of the status bar.
-pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Option<AnyElement> {
-    let views = ops.read(cx).views();
+pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindowHandle, cx: &App) -> Option<AnyElement> {
+    let views = ops.read(cx).views_for(window, &cx.windows());
     let briefs: Vec<xfer::Brief> = views.iter().map(|v| v.brief).collect();
     let (v, others) = match xfer::strip_pick(&briefs) {
         Strip::Nothing => return None,
@@ -505,8 +506,8 @@ const CARD_W: f32 = 340.0;
 
 /// The cards at the bottom right corner of the content, `bottom` pixels above its lower edge
 /// (above the status bar). `None` when no card is due.
-pub(crate) fn cards(ops: &Entity<Ops>, p: &Palette, bottom: f32, cx: &App) -> Option<AnyElement> {
-    let views = ops.read(cx).views();
+pub(crate) fn cards(ops: &Entity<Ops>, p: &Palette, bottom: f32, window: AnyWindowHandle, cx: &App) -> Option<AnyElement> {
+    let views = ops.read(cx).views_for(window, &cx.windows());
     let stages: Vec<(u64, Stage)> = views.iter().map(|v| (v.id, v.stage)).collect();
     let stack = xfer::stack(&stages);
     if stack.shown.is_empty() {
@@ -722,12 +723,13 @@ mod tests {
     #[test]
     fn a_question_opens_its_dialog_at_once_only_where_nothing_else_can_ask_it() {
         use TransferProgress::{FloatingCard, StatusBar, StatusCenter};
-        assert!(question_in_dialog(StatusCenter, true));
-        assert!(!question_in_dialog(StatusBar, true), "the strip asks in its own window");
-        assert!(!question_in_dialog(FloatingCard, true));
+        assert!(question_in_dialog(StatusCenter, true, false));
+        assert!(!question_in_dialog(StatusBar, true, false), "the strip asks in its own window");
+        assert!(!question_in_dialog(FloatingCard, true, false));
+        assert!(question_in_dialog(StatusBar, true, true), "the switch of issue 1524 asks in the dialog");
         // no asking window: the dialog asks where the work started
-        assert!(question_in_dialog(StatusBar, false));
-        assert!(question_in_dialog(FloatingCard, false));
+        assert!(question_in_dialog(StatusBar, false, false));
+        assert!(question_in_dialog(FloatingCard, false, false));
     }
 
     #[test]

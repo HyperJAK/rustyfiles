@@ -271,7 +271,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::Minimize2,
             t!("Küçültülen pencereler görev çubuğuna doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, docktaki simgesine doğru uçar. Kapalıyken bu hareket yapılmaz.")),
             Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
         ),
         e(
@@ -446,6 +446,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_hypertask, |s, v| s.dock_hypertask = v),
         ),
         e(
+            "ctrl-shift-esc-hypertask",
+            "ctrl_shift_esc_hypertask",
+            General,
+            dock,
+            L::Activity,
+            t!("Ctrl+Shift+Esc HyperTask'ı açsın"),
+            Some(t!("Ctrl+Shift+Esc ve Windows Görev Yöneticisi'nin diğer her başlangıcı, HyperTask kuruluysa onu açar. Windows yönetici izni ister; reddederseniz hiçbir şey değişmez. Başka bir programın değeri (örneğin Process Explorer) üzerine yazılmaz.")),
+            Control::Switch(|s| s.ctrl_shift_esc_hypertask, |s, v| s.ctrl_shift_esc_hypertask = v),
+        ),
+        e(
             "dock-tray-compact",
             "dock_tray_compact",
             General,
@@ -536,6 +546,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_all_monitors, |s, v| s.dock_all_monitors = v),
         ),
         e(
+            "dock-other-size",
+            "dock_other_size",
+            General,
+            dock,
+            L::Monitor,
+            t!("Diğer ekranlardaki Dock'un boyutu"),
+            Some(t!("Ana ekran dışındaki ekranlarda Dock bu boyutta olur. Varsayılan olarak ana ekrandaki Dock'un boyutunu izler.")),
+            Control::Pick(|s| s.dock_other_size, |s, v| s.dock_other_size = v, other_size_choices),
+        ),
+        e(
             "dock-magnify",
             "dock_magnify",
             General,
@@ -615,6 +635,17 @@ pub(crate) fn entries() -> Vec<Entry> {
             Some(t!("Açıkken Alt+Tab paneli sıvı camla açılır. Kapalıyken panel düz ve opak bir zeminle açılır: cam da yok, saydamlık da yok.")),
             Control::Switch(|s| s.dock_switcher_glass, |s, v| s.dock_switcher_glass = v),
         ),
+        // (issue 1485: in a full-screen game Windows' old Alt+Tab opened, by design; this asks for ours there too)
+        e(
+            "dock-switcher-over-fullscreen",
+            "dock_switcher_over_fullscreen",
+            General,
+            dock,
+            L::Maximize,
+            t!("Alt+Tab tam ekran programların üzerinde de açılsın"),
+            Some(t!("Açıkken tam ekran bir oyun ya da program öndeyken de Alt+Tab rustyfiles'ın geçiş panelini açar. Kapalıyken orada Windows'un kendi Alt+Tab'ı çalışır; o, bir oyunu tam ekrandan çıkarmayı bilir.")),
+            Control::Switch(|s| s.dock_switcher_over_fullscreen, |s, v| s.dock_switcher_over_fullscreen = v),
+        ),
         // (the name of the setting is still `dock_start_grow`: it was the Start panel's, and now every panel's)
         e(
             "dock-start-grow",
@@ -646,6 +677,17 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Başlat düğmesi simgesi"),
             Some(t!("Dock'taki Başlat düğmesi için özel bir resim seçin (PNG, SVG, ICO, JPG, WebP). Varsayılan 4 kareli logoya dönmek için sıfırlayın.")),
             Control::StartIcon(|s| s.dock_start_icon.as_str(), |s, v| s.dock_start_icon = v),
+        ),
+        e(
+            "dock-start-command",
+            "dock_start_command",
+            Left,
+            dock,
+            L::Terminal,
+            // (an Apps row shows the list under its title, never a description, so the explanation is in the title: issue 2146)
+            t!("Başlat düğmesinin çalıştıracağı program, rustyfiles Başlat menüsü kapalıyken (örneğin Open-Shell için StartMenu.exe -toggle)"),
+            None,
+            Control::Apps(|s| s.dock_start_command.as_str(), |s, v| s.dock_start_command = v),
         ),
         e(
             "dock-start-main-only",
@@ -730,6 +772,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_preview_middle_close, |s, v| s.dock_preview_middle_close = v),
         ),
         e(
+            "dock-preview-peek",
+            "dock_preview_peek",
+            Middle,
+            dock,
+            L::AppWindow,
+            t!("Önizlemede pencereye göz at"),
+            Some(t!("Pencere önizlemesinde fareyi bir pencerenin üzerinde bir an bekletmek, Windows görev çubuğundaki gibi o pencereyi ekranda yerinde gösterir ve diğerlerini saydamlaştırır. Fare ayrılınca her şey eski haline döner.")),
+            Control::Switch(|s| s.dock_preview_peek, |s, v| s.dock_preview_peek = v),
+        ),
+        e(
             "dock-app-menu",
             "dock_app_menu",
             Middle,
@@ -748,6 +800,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Pencere büyütüldüğünde dock'u incelt"),
             Some(t!("Ekranda büyütülmüş bir pencere varken orta ada yan adalar kadar inceleşir ve pencere o kadar yer kazanır; fareyi yaklaştırınca eski boyutuna döner.")),
             Control::Switch(|s| s.dock_thin_when_maximized, |s, v| s.dock_thin_when_maximized = v),
+        ),
+        e(
+            "dock-always-thin",
+            "dock_always_thin",
+            Middle,
+            dock,
+            L::PanelBottom,
+            t!("Orta ada her zaman ince kalsın"),
+            Some(t!("Açıkken orta ada, büyütülmüş bir pencere olmasa da yan adalar kadar incedir; fareyi yaklaştırınca eski boyutuna döner.")),
+            Control::Switch(|s| s.dock_always_thin, |s, v| s.dock_always_thin = v),
         ),
         e(
             "dock-keep-thin-hover",
@@ -839,6 +901,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Show the badges apps put on their taskbar buttons"),
             Some(t!("A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.")),
             Control::Switch(|s| s.dock_app_badges, |s, v| s.dock_app_badges = v),
+        ),
+        e(
+            "dock-large-badges",
+            "dock_large_badges",
+            Middle,
+            dock,
+            L::Bell,
+            t!("Simgelerdeki uyarılar büyük olsun"),
+            Some(t!("Açıkken dikkat isteyen bir uygulamanın simgesinde küçük nokta yerine köşeden taşan büyük kırmızı bir rozet görünür; uygulamanın kendi rozeti de simgenin sağ üst köşesine geçer.")),
+            Control::Switch(|s| s.dock_large_badges, |s, v| s.dock_large_badges = v),
         ),
         e(
             "dock-ignored-apps",
@@ -1016,7 +1088,7 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
         out.push(section(p, sec.title_at(s.dock_position)));
         let mut rows = rows.into_iter().peekable();
         while let Some(e) = rows.next() {
-            if e.field == "dock_keep_thin_on_hover" && !s.dock_thin_when_maximized {
+            if e.field == "dock_keep_thin_on_hover" && !s.dock_thin_when_maximized && !s.dock_always_thin {
                 continue;
             }
             let slider = if matches!(e.control, Control::Size(..)) {
@@ -1116,6 +1188,11 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyE
                     }),
             )
             .when(open, |d| d.child(note_line(p, parts::keyboard_warning(), false)).child(note_line(p, parts::taskbar_warning(), false)))
+            // (issue 1116: switched off while rustyfiles is the Windows shell, the Dock came back at the next sign-in, since the shell's
+            // host runs it whatever the file says (`parts::hold_on_as_shell`, issue 1085), and the page said it was off)
+            .when(!s.dock_enabled && !crate::background::side_process() && crate::dock::control::shell_switch_on(), |d| {
+                d.child(note_line(p, t!("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın."), true))
+            })
             .children(faults.into_iter().map(|line| note_line(p, line, true)))
         })
         .into_any_element()
@@ -1149,7 +1226,7 @@ fn note_line(p: &Palette, text: impl Into<SharedString>, warning: bool) -> Div {
 }
 
 fn apps_where_choices() -> Vec<(DockAppsWhere, String)> {
-    vec![(DockAppsWhere::All, t!("Her ekranda hepsi").into()), (DockAppsWhere::Window, t!("Pencerenin olduğu ekranda").into()), (DockAppsWhere::Main, t!("Ana ekranda hepsi, diğerlerinde pencereninki").into())]
+    vec![(DockAppsWhere::All, t!("Her ekranda hepsi").into()), (DockAppsWhere::Window, t!("Pencerenin olduğu ekranda").into()), (DockAppsWhere::Main, t!("Ana ekranda hepsi, diğerlerinde pencereninki").into()), (DockAppsWhere::PinsMain, t!("Sabitlenenler yalnızca ana ekranda, uygulamalar pencerenin olduğu ekranda").into())]
 }
 
 fn search_choices() -> Vec<(crate::settings::DockSearch, String)> {
@@ -1227,6 +1304,13 @@ fn reveal_delay_choices() -> Vec<(u8, String)> {
     vec![(0, t!("Hemen").into()), (15, "150 ms".into()), (30, "300 ms".into()), (50, "500 ms".into())]
 }
 
+/// The other monitors' dock size (issue 2234): the main dock's, or a size of its own in steps of ten percent.
+fn other_size_choices() -> Vec<(u8, String)> {
+    let turkish = crate::i18n::is_tr();
+    let sizes = (5..=15u8).map(|tenth| (tenth * 10, DockSizePref::from_permille(u16::from(tenth) * 100).percent_text(turkish)));
+    std::iter::once((0, t!("Ana Dock ile aynı").into())).chain(sizes).collect()
+}
+
 fn radius_choices() -> Vec<(u8, String)> {
     vec![(0, t!("Köşeli").into()), (8, t!("Az yuvarlak").into()), (16, t!("Yuvarlak").into()), (24, t!("Varsayılan").into()), (32, t!("Çok yuvarlak").into())]
 }
@@ -1281,8 +1365,12 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
         ),
         // (the window is titled with the row's own title, which holds the example: the list needs no text of its own)
         Control::Apps(get, set) => {
-            // (two rows use this control: each has a clear button and an example of its own)
-            let (clear_id, example) = if e.id == "dock-fullscreen-ignored-apps" { ("dock-fullscreen-ignored-apps-clear", "FL64.exe, Lightshot.exe") } else { ("dock-ignored-apps-clear", "chrome.exe, Spotify") };
+            // (three rows use this control: each has a clear button and an example of its own)
+            let (clear_id, example) = match e.id {
+                "dock-fullscreen-ignored-apps" => ("dock-fullscreen-ignored-apps-clear", "FL64.exe, Lightshot.exe"),
+                "dock-start-command" => ("dock-start-command-clear", "\"C:\\Program Files\\Open-Shell\\StartMenu.exe\" -toggle"),
+                _ => ("dock-ignored-apps-clear", "chrome.exe, Spotify"),
+            };
             text_editor(e.id, p, get(s), set, clear_id, e.title, None, example.to_string())
         }
         Control::Calendar(get, set) => text_editor(
@@ -1443,6 +1531,7 @@ mod tests {
                 let rest = l.trim_start().strip_prefix("pub ")?;
                 let name = rest.split(':').next()?.trim();
                 // (`shell_submenu` is the context menu's "Show more options" switch, nothing to do with the shell host)
+                // (`shell_thumbnails_first` is a thumbnails switch on the files' view page, nothing to do with the shell host either)
                 // (the five parts' own values are overrides in the file: no switch on any page, the one switch brings them: `dock/parts.rs`)
                 // (`dock_one_switch` is the marker that the one switch's migration ran: written by the program, never shown: `settings.rs`)
                 // (`dock_hide_places` is the legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load: `settings.rs`)
@@ -1451,9 +1540,10 @@ mod tests {
                 // (`dock_status_order` and `dock_status_hidden` are on this page too: the list of the right island's own buttons, a card of
                 // its own at the end of the right island's section, `dock/status_card.rs`, added by `page` above)
                 // (`dock_cc_hidden` is on this page too: what our control centre shows, a card of its own: `dock/cc_card.rs`)
-                // (`dock_side_same`, `dock_side_size` live in the side-islands size card right under `dock_size`: `dock/side_card.rs`)
-                let own_cards = ["dock_weather_location", "dock_status_order", "dock_status_hidden", "dock_cc_hidden", "dock_side_same", "dock_side_size"];
-                let ours = (name.starts_with("dock_") || name.starts_with("shell_")) && name != "shell_submenu" && !overrides.contains(&name) && !own_cards.contains(&name) && name != "dock_one_switch" && name != "dock_hide_places";
+                // (`dock_side_same`, `dock_side_size`, `dock_side_elements` live in the expandable side-islands size card right under `dock_size`: `dock/side_card.rs`)
+                let own_cards = ["dock_weather_location", "dock_status_order", "dock_status_hidden", "dock_cc_hidden", "dock_side_same", "dock_side_size", "dock_side_elements"];
+                // (`ctrl_shift_esc_hypertask` is on this page too, under General beside `dock_hypertask`; issue 2247)
+                let ours = (name.starts_with("dock_") || name.starts_with("shell_") || name == "ctrl_shift_esc_hypertask") && name != "shell_submenu" && name != "shell_thumbnails_first" && !overrides.contains(&name) && !own_cards.contains(&name) && name != "dock_one_switch" && name != "dock_hide_places";
                 (ours && rest.contains(':') && !rest.contains('(')).then(|| name.to_string())
             })
             .collect()
@@ -1521,9 +1611,9 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_start_grow"]);
-        assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
-        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "ctrl_shift_esc_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_other_size", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_over_fullscreen", "dock_start_grow"]);
+        assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_command", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
+        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_peek", "dock_app_menu", "dock_thin_when_maximized", "dock_always_thin", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_large_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_volume_mixer", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds", "dock_language_hint"]);
     }
 

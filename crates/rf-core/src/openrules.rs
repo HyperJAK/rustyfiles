@@ -62,6 +62,21 @@ pub fn rule_for<'a>(rules: &'a [OpenRule], ext: &str) -> Option<&'a OpenRule> {
     rules.iter().find(|r| r.exts.iter().any(|e| *e == ext))
 }
 
+/// Keeps a program chosen under "Open with" for files of `ext` (issue 826: a program chosen through "Choose another app" had to be
+/// found again every time): it joins the end of the extension's list, or a new list that only offers it under "Open with" (a double
+/// click still does what Windows does). A program already in the list stays where it is.
+pub fn remember_program(rules: &mut Vec<OpenRule>, ext: &str, program: &str) {
+    let ext = ext.to_lowercase();
+    match rules.iter_mut().find(|r| r.exts.iter().any(|e| *e == ext)) {
+        Some(r) => {
+            if !r.programs.iter().any(|p| p.eq_ignore_ascii_case(program)) {
+                r.programs.push(program.to_string());
+            }
+        }
+        None => rules.push(OpenRule { exts: vec![ext], programs: vec![program.to_string()], double_click: false }),
+    }
+}
+
 /// The programs offered under "Open with" for an extension, in the user's order.
 pub fn programs_for<'a>(rules: &'a [OpenRule], ext: &str) -> &'a [String] {
     rule_for(rules, ext).map_or(&[], |r| r.programs.as_slice())
@@ -133,6 +148,18 @@ mod tests {
 
     fn rule(exts: &[&str], programs: &[&str], double_click: bool) -> OpenRule {
         OpenRule { exts: exts.iter().map(|s| s.to_string()).collect(), programs: programs.iter().map(|s| s.to_string()).collect(), double_click }
+    }
+
+    #[test]
+    fn a_program_chosen_under_open_with_is_kept_for_its_extension_without_taking_the_double_click() {
+        let mut rules = vec![rule(&["dll", "sys"], &[r"C:\t\dnSpy.exe"], true)];
+        remember_program(&mut rules, "SYS", r"C:\t\ghidra.bat");
+        remember_program(&mut rules, "sys", r"c:\T\DNSPY.EXE");
+        assert_eq!(rules[0].programs, vec![r"C:\t\dnSpy.exe".to_string(), r"C:\t\ghidra.bat".to_string()], "added once, at the end");
+        remember_program(&mut rules, "mp3", r"C:\Mp3tag\Mp3tag.exe");
+        assert_eq!(rules[1], rule(&["mp3"], &[r"C:\Mp3tag\Mp3tag.exe"], false));
+        assert_eq!(default_program(&rules, "mp3"), None, "a double click still opens with Windows' default");
+        assert_eq!(programs_for(&rules, "mp3"), [r"C:\Mp3tag\Mp3tag.exe".to_string()]);
     }
 
     #[test]

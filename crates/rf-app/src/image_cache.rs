@@ -228,6 +228,47 @@ pub fn refresh_folder_icons() {
     FOLDER_ICON_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Changes when Windows' file associations change (`follow_file_associations`): a file type's icon is keyed by it, so the type's
+/// picture is asked for again instead of the one made for the old default program.
+static ASSOC_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Asks for every file type's icon again when the default program of a type changes while the app runs.
+///
+/// WHY (issue 1715: icons kept the old program's picture after the default app changed, until the background process was ended).
+/// A file type's icon is made once per extension and kept, and `SHARED_ICONS` hands it to every new window, so even a new window
+/// kept it. Windows writes the user's choice under `Explorer\FileExts\<ext>\UserChoice` and a program's own types under
+/// `Software\Classes`: one registry notification (no polling) on those, a quiet half second, then a new generation for the type
+/// icons. Thumbnails and per-file icons are left alone.
+pub fn follow_file_associations(cx: &mut App) {
+    let (tx, mut rx) = mpsc::unbounded::<()>();
+    let watch = rf_win::desktop::regnotify::watch_keys(
+        &[r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts", r"Software\Classes"],
+        Arc::new(move |_| {
+            let _ = tx.unbounded_send(());
+        }),
+    );
+    cx.spawn(async move |cx| {
+        let _watch = watch;
+        while rx.next().await.is_some() {
+            // (a program writes many values in a row when it takes a type: one new generation after they settle)
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                if rx.try_recv().is_err() {
+                    break;
+                }
+                while rx.try_recv().is_ok() {}
+            }
+            ASSOC_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut g) = SHARED_ICONS.lock() {
+                *g = None;
+            }
+            log::info!("icons: file associations changed, file type icons asked for again");
+            let _ = cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
 /// Folders given an icon in our Properties since the start.
 static ICON_GIVEN: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
@@ -512,9 +553,9 @@ impl ImageCache {
         if let Some(f) = crate::themes::icon_file(e.is_dir(), ext, shell_own_picture(e)) {
             return self.theme_icon(f, size, cx);
         }
-        // an SFTP item: its type's icon, from a local stand-in (its address is a web one to the shell: a globe, which went into the
-        // picture every plain folder and every file of its type shares, issue 1379)
-        let remote = rf_win::sftp::is_sftp(dir);
+        // An SFTP or ADB item: its type's icon, from a local stand-in (its address is a URL to the shell: a globe, which went into the
+        // picture every plain folder and every file of its type shares, issues 1379, 1677)
+        let remote = rf_win::sftp::is_sftp(dir) || rf_win::adb::is_adb(dir);
         let unique = shell_own_picture(e) && !remote;
         let key = if unique && e.is_dir() {
             // (with the folder's time and attributes: an icon chosen later changes one of them, and the old picture is not kept)
@@ -528,7 +569,8 @@ impl ImageCache {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"path", &dir, &&*e.name, &e.modified_ms, &size, &generation])
         } else {
-            key_of(&[&"ext", &ext, &size])
+            // (with the associations' generation, issue 1715)
+            key_of(&[&"ext", &ext, &size, &ASSOC_GEN.load(std::sync::atomic::Ordering::Relaxed)])
         };
         // a split archive's part asks for the archive's icon, through a stand-in file of that type
         let part = crate::icons::part_of_archive(e).is_some();
@@ -942,17 +984,17 @@ impl ImageCache {
             PackPicture::Pending => return None,
             PackPicture::Native => {}
         }
-        // An SFTP item: no content picture (the file is on the server) and no icon of its own, only its type's, from a local stand-in
-        // as in `native_icon` (its address is a web one to the shell: a globe in every tile and in the preview pane, issue 1379)
-        let sftp = rf_win::sftp::is_sftp(dir);
+        // An SFTP or ADB item: no content picture (the file is not local) and no icon of its own, only its type's, from a local stand-in
+        // as in `native_icon` (its address is a URL to the shell: a globe in every tile and in the preview pane, issues 1379, 1677)
+        let stand_in_remote = rf_win::sftp::is_sftp(dir) || rf_win::adb::is_adb(dir);
         // In native mode (or when the pack has no folder icon), a plain folder at >= 64px shows Explorer's folder preview.
-        let own = shell_own_picture(e) && !sftp;
+        let own = shell_own_picture(e) && !stand_in_remote;
         let folder_preview = e.is_dir()
             && size >= FOLDER_PREVIEW_MIN
             && !own
             && !rf_win::ftp::is_remote(dir)
             && !crate::nav_touch::may_hold_archive(dir);
-        let wants_thumb = (sure_thumb && !sftp) || folder_preview;
+        let wants_thumb = (sure_thumb && !stand_in_remote) || folder_preview;
         let per_file = wants_thumb || own;
         let key = if per_file && e.is_dir() && !wants_thumb {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
@@ -962,10 +1004,10 @@ impl ImageCache {
         } else if e.is_dir() {
             key_of(&[&"dirL", &key_size])
         } else {
-            key_of(&[&"extL", &ext, &key_size])
+            key_of(&[&"extL", &ext, &key_size, &ASSOC_GEN.load(std::sync::atomic::Ordering::Relaxed)])
         };
         let part = crate::icons::part_of_archive(e).is_some();
-        let path = if sftp || part { rf_win::thumbs::stand_in(e.is_dir(), ext) } else { dir.join(&*e.name) };
+        let path = if stand_in_remote || part { rf_win::thumbs::stand_in(e.is_dir(), ext) } else { dir.join(&*e.name) };
         let kind = if wants_thumb { Kind::Thumbnail } else { Kind::Icon };
         // every per-file picture (an exe's or a shortcut's icon too) is in the LRU, or browsing
         // folders of programs would keep them all until the app closes
@@ -991,9 +1033,9 @@ impl ImageCache {
     /// What a tile shows until its own picture comes, and the preview pane for what has none.
     pub fn windows_icon(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key_size = (size, None::<u32>);
-        // (an SFTP item: its type's, from a local stand-in, as in `native_icon`)
-        let sftp = rf_win::sftp::is_sftp(dir);
-        let own = shell_own_picture(e) && !sftp;
+        // (an SFTP or ADB item: its type's, from a local stand-in, as in `native_icon`)
+        let stand_in_remote = rf_win::sftp::is_sftp(dir) || rf_win::adb::is_adb(dir);
+        let own = shell_own_picture(e) && !stand_in_remote;
         let key = if own {
             key_of(&[&"winIconOwn", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size])
         } else if e.is_dir() {
@@ -1002,7 +1044,7 @@ impl ImageCache {
             key_of(&[&"winIconExt", &crate::icons::icon_ext(e), &key_size])
         };
         let part = crate::icons::part_of_archive(e).is_some();
-        let path = if sftp || part { rf_win::thumbs::stand_in(e.is_dir(), crate::icons::icon_ext(e)) } else { dir.join(&*e.name) };
+        let path = if stand_in_remote || part { rf_win::thumbs::stand_in(e.is_dir(), crate::icons::icon_ext(e)) } else { dir.join(&*e.name) };
         let r = self.lookup(key, || Request::new(key, path, size, Kind::Icon), own);
         if own {
             self.evict_over_budget();

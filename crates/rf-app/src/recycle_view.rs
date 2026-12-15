@@ -493,10 +493,14 @@ impl RecycleView {
         if keys.is_empty() {
             return;
         }
-        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        unsafe {
+        #[cfg(windows)]
+        let ui_thread = unsafe {
+            let tid = windows::Win32::System::Threading::GetCurrentThreadId();
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-        }
+            tid
+        };
+        #[cfg(not(windows))]
+        let ui_thread = 0u32;
         self.activity.busy = true;
         cx.notify();
         rf_win::dnd::drag_asked();
@@ -708,6 +712,17 @@ impl RecycleView {
             );
         }
         items.push(Item::Separator);
+        // the rows' size (issue 192), as Ctrl and the wheel change it
+        let now = cx.global::<crate::settings::Settings>().recycle_row_size;
+        let sizes = [t!("Küçük"), t!("Orta boy"), t!("Büyük"), t!("Çok büyük")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| {
+                Item::action(label, MenuIcon::None, move |_, cx| crate::settings::update(cx, |s| s.recycle_row_size = i as u8)).checked(usize::from(now) == i)
+            })
+            .collect();
+        items.push(Item::sub(t!("Boyut"), MenuIcon::Lucide(L::Rows3), sizes));
+        items.push(Item::Separator);
         items.push(Item::action(t!("Geri Dönüşüm Kutusu ayarları…"), MenuIcon::Lucide(L::Settings), move |window, cx| {
             let _ = me.update(cx, |v, cx| v.open_settings(window, cx));
         }));
@@ -759,6 +774,20 @@ fn bin_icon(images: &Entity<ImageCache>, it: &RecycleItem, cx: &mut Context<Recy
 /// 1249: "a small thumbnail so they can see how the graphic looks before restoring"), and the same for every row, so the names line up.
 const ROW_PICTURE: f32 = 24.;
 
+/// The bin's row sizes (issue 192: "no way to increase the viewing size"): each step's row height and picture side. The first is
+/// the bin as it always was; the larger ones show a deleted photo's thumbnail big enough to tell. Kept in `recycle_row_size`.
+const BIN_SIZES: [(f32, f32); 4] = [(30., ROW_PICTURE), (40., 32.), (58., 48.), (84., 72.)];
+
+/// The row height and picture side of the size chosen for the bin.
+fn bin_size(cx: &App) -> (f32, f32) {
+    BIN_SIZES[(cx.global::<crate::settings::Settings>().recycle_row_size as usize).min(BIN_SIZES.len() - 1)]
+}
+
+/// The size `step` steps from `now`, within the sizes there are (the wheel with Ctrl held, issue 192).
+fn bin_size_step(now: u8, step: i32) -> u8 {
+    (i32::from(now) + step).clamp(0, BIN_SIZES.len() as i32 - 1) as u8
+}
+
 /// A deleted picture's or video's own small thumbnail for its row, from its stored copy (`$R...`) through the shared cache; `None` for
 /// other items, while it is being made, and with thumbnails switched off.
 fn bin_thumb(images: &Entity<ImageCache>, it: &RecycleItem, cx: &mut Context<RecycleView>) -> Option<std::sync::Arc<RenderImage>> {
@@ -770,7 +799,8 @@ fn bin_thumb(images: &Entity<ImageCache>, it: &RecycleItem, cx: &mut Context<Rec
     let (dir, name) = (path.parent()?, path.file_name()?.to_str()?);
     let entry = rf_core::Entry::new(name, rf_core::EntryKind::File, 0, 0, 0, 0);
     // (twice the slot: sharp on a high-DPI screen)
-    images.update(cx, |c, cx| c.thumbnail(dir, &entry, (ROW_PICTURE * 2.) as u32, cx))
+    let side = bin_size(cx).1;
+    images.update(cx, |c, cx| c.thumbnail(dir, &entry, (side * 2.) as u32, cx))
 }
 
 /// The picture of a deleted picture or video, under the pointer on its row (discussion 1235: a name alone does not tell which photo it
@@ -877,7 +907,8 @@ impl RecycleView {
         b.cur = cur;
         // (the rows start under the list's padding)
         let pad = f32::from(LIST_PAD);
-        let now = rf_core::recycle_bin::band_selection(&self.order, &b.base, f32::from(b.start.y) - pad, f32::from(cur.y) - pad, f32::from(theme::ROW_H));
+        let row_h = bin_size(cx).0;
+        let now = rf_core::recycle_bin::band_selection(&self.order, &b.base, f32::from(b.start.y) - pad, f32::from(cur.y) - pad, row_h);
         self.selected = now;
         cx.notify();
     }
@@ -923,6 +954,9 @@ impl Render for RecycleView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.row_hit = false;
         let p = Palette::for_window(window);
+        let (row_h, pic) = bin_size(cx);
+        // (the shell's own icon is a small one: it grows with the larger rows a little, the thumbnails are what fill them)
+        let glyph = (pic * 0.6).max(16.);
         let total: u64 = self.items.total;
         let has_sel = !self.selected.is_empty();
         let search = self.search_box(window, cx);
@@ -979,7 +1013,7 @@ impl Render for RecycleView {
             .text_color(p.text_secondary)
             .border_b_1()
             .border_color(p.divider)
-            .child(div().w(px(ROW_PICTURE)).flex_shrink_0())
+            .child(div().w(px(pic)).flex_shrink_0())
             .child(col_head("rb-h-name", t!("Ad"), Col::Name, self.name_width, cx).child(
                 canvas(move |bounds, _, _| measure_name.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().inset_0(),
             ))
@@ -1074,9 +1108,15 @@ impl Render for RecycleView {
                             let tip = picture_tip(&images, it, cx);
                             h_flex()
                                 .id(("rb", i))
+                                // read as the rows of a folder are, name first, then where it came from (issue 2346: NVDA read
+                                // nothing in the Recycle Bin)
+                                .role(Role::ListBoxOption)
+                                .aria_label(it.name.clone())
+                                .aria_description(it.original_location.clone())
+                                .aria_selected(sel)
                                 .when_some(tip, |d, tip| d.tooltip(tip))
                                 .w_full()
-                                .h(theme::ROW_H)
+                                .h(px(row_h))
                                 .px_3()
                                 .gap_2()
                                 .items_center()
@@ -1085,16 +1125,16 @@ impl Render for RecycleView {
                                 .when(sel, |d| d.bg(p.selection))
                                 .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
                                 .child(
-                                    div().size(px(ROW_PICTURE)).flex_shrink_0().flex().items_center().justify_center().child(match (thumb, shell_icon) {
+                                    div().size(px(pic)).flex_shrink_0().flex().items_center().justify_center().child(match (thumb, shell_icon) {
                                         (Some(im), _) => img(im)
-                                            .max_w(px(ROW_PICTURE))
-                                            .max_h(px(ROW_PICTURE))
+                                            .max_w(px(pic))
+                                            .max_h(px(pic))
                                             .object_fit(ObjectFit::Contain)
                                             .rounded(px(3.))
                                             .into_any_element(),
-                                        (None, Some(im)) => img(im).size(px(16.)).flex_shrink_0().into_any_element(),
+                                        (None, Some(im)) => img(im).size(px(glyph)).flex_shrink_0().into_any_element(),
                                         (None, None) => {
-                                            Icon::new(row_icon(it)).size(px(16.)).text_color(theme::kind_color(row_category(it), p.dark)).into_any_element()
+                                            Icon::new(row_icon(it)).size(px(glyph)).text_color(theme::kind_color(row_category(it), p.dark)).into_any_element()
                                         }
                                     }),
                                 )
@@ -1182,10 +1222,42 @@ impl Render for RecycleView {
             .p_1p5();
             div()
                 .id("recycle-list")
+                .role(Role::ListBox)
+                .aria_label(t!("Geri Dönüşüm Kutusu"))
                 .relative()
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
+                // Ctrl and the wheel make the rows larger or smaller, as in a folder (issue 192); before the rows' own scrolling,
+                // which would otherwise move the list with the same turn
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        |bounds, _, window, _| {
+                            window.on_mouse_event(move |ev: &ScrollWheelEvent, phase, window, cx| {
+                                if phase != DispatchPhase::Capture || !ev.modifiers.control || !bounds.contains(&ev.position) {
+                                    return;
+                                }
+                                cx.stop_propagation();
+                                // (a touchpad sends many small turns: a step once they add up to about a wheel's notch)
+                                thread_local!(static TURNED: Cell<f32> = const { Cell::new(0.) });
+                                let dy = TURNED.with(|t| t.get()) + f32::from(ev.delta.pixel_delta(window.line_height()).y);
+                                if dy.abs() < 20. {
+                                    TURNED.with(|t| t.set(dy));
+                                    return;
+                                }
+                                TURNED.with(|t| t.set(0.));
+                                let now = cx.global::<crate::settings::Settings>().recycle_row_size;
+                                let to = bin_size_step(now, if dy > 0. { 1 } else { -1 });
+                                if to != now {
+                                    crate::settings::update(cx, move |s| s.recycle_row_size = to);
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 // a press on the empty space under the rows starts a selection box (a press on a row is the row's: `row_hit`)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1293,7 +1365,7 @@ impl Render for RecycleView {
                 // (the wheel stays on its own axis: a plain wheel turned the rows AND moved the columns sideways, which GPUI does for a box
                 // that scrolls only sideways)
                 let width = self.name_width.unwrap_or(MIN_NAME_WIDTH) + self.location_width + self.deleted_width + self.size_width;
-                let padding = 2. * (6. + 12.) + 4. * 8. + ROW_PICTURE;
+                let padding = 2. * (6. + 12.) + 4. * 8. + pic;
                 div()
                     .relative()
                     .flex_1()
@@ -1467,4 +1539,17 @@ pub(crate) fn confirm_empty(window: &mut Window, cx: &mut App, on_yes: impl Fn(&
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn the_wheel_steps_through_the_sizes_and_stops_at_both_ends() {
+        use super::bin_size_step as step;
+        assert_eq!(step(0, 1), 1);
+        assert_eq!(step(0, -1), 0);
+        assert_eq!(step(3, 1), 3);
+        assert_eq!(step(2, -1), 1);
+        assert_eq!(super::BIN_SIZES[0].0, 30., "the first size is the bin as it always was");
+    }
 }

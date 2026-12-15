@@ -132,7 +132,19 @@ pub trait Viewer: 'static {
     fn on_key(&mut self, _key: &str, _mods: &Modifiers, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
+    /// Unsaved edits in this viewer (the preview's editor): closing or switching the preview has
+    /// to ask before the text is thrown away.
+    fn unsaved(&self, _cx: &App) -> bool {
+        false
+    }
+    /// Throws the editor's unsaved text away (the question was answered): the preview comes back.
+    fn discard_edit(&mut self, _cx: &mut App) {}
     fn cleanup(&mut self) {}
+    /// The window is about to close or show another file with changes not saved: a viewer with its own question (a comparison,
+    /// issue 1914) shows it and answers true; otherwise the window asks its own.
+    fn ask_before_closing(&mut self, _cx: &mut App) -> bool {
+        false
+    }
 }
 
 /// Öncelik sırasıyla ilk işleyebilen görüntüleyici (eşit öncelikte kayıt sırası); hiçbiri yoksa Bilgi kartı.

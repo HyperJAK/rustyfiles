@@ -24,16 +24,18 @@ pub enum Location {
 }
 
 impl Location {
-    /// Shell namespaces we show ourselves, as Explorer hands them over (desktop icons, Run box,
-    /// links): This PC / Home / Quick access → `Home`, Recycle Bin → `RecycleBin`.
+    pub fn this_pc() -> Self {
+        Self::Shell { parsing: THIS_PC_PARSING.into(), name: String::new() }
+    }
+
     pub fn from_shell_name(s: &str) -> Option<Location> {
         if let Some(search) = Location::from_search_ms(s) {
             return Some(search);
         }
         let s = s.trim().trim_matches('"').trim_end_matches('\\').to_ascii_lowercase();
         match s.as_str() {
-            "::{20d04fe0-3aea-1069-a2d8-08002b30309d}" | "shell:mycomputerfolder" | "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"
-            | "::{679f85cb-0220-4080-b29b-5540cc05aab6}" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}" => Some(Location::Home),
+            THIS_PC_PARSING | "shell:mycomputerfolder" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}" => Some(Self::this_pc()),
+            HOME_SHELL_PARSING | "::{679f85cb-0220-4080-b29b-5540cc05aab6}" => Some(Self::Home),
             "::{645ff040-5081-101b-9f08-00aa002f954e}" | "shell:recyclebinfolder" | "shell:::{645ff040-5081-101b-9f08-00aa002f954e}" => {
                 Some(Location::RecycleBin)
             }
@@ -87,15 +89,21 @@ impl Location {
         }
     }
 
-    /// Parent for the "Up" button. Drive roots go to Home.
+    /// Parent for the "Up" button.
     pub fn parent(&self) -> Option<Location> {
         match self {
             // `\\server\share` → `\\server` (lists the server's shares)
             Location::Path(p) if unc_share_root(p).is_some() => unc_share_root(p).map(Location::Path),
+            // adb://<serial>/a/b → adb://<serial>/a → adb://<serial>/ → adb:// → Home (issue 1677)
+            Location::Path(p) if crate::adb::is_adb(p) => match p.to_str().and_then(crate::adb::adb_parent_url).flatten() {
+                Some(up) => Some(Location::Path(PathBuf::from(up))),
+                None => Some(Location::Home),
+            },
             // the host of an FTP site is its top, however the site is opened (ftp, ftps, sftp)
             Location::Path(p) if is_site_root(p) => Some(Location::Home),
             Location::Path(p) => match p.parent() {
                 Some(par) if !par.as_os_str().is_empty() => Some(Location::Path(par.to_path_buf())),
+                _ if p.has_root() && matches!(p.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) => Some(Self::this_pc()),
                 _ => Some(Location::Home),
             },
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
@@ -116,6 +124,7 @@ impl Location {
             Location::Tag(_) => "Etiket".into(),
             Location::Search { query, .. } => crate::tr::tr("Arama: {query}").replace("{query}", query),
             Location::Library { name, .. } => name.clone(),
+            Location::Shell { parsing, name } if name.is_empty() && parsing.eq_ignore_ascii_case(THIS_PC_PARSING) => "Bu bilgisayar".into(),
             Location::Shell { parsing, name } if name.is_empty() => shell_last_segment(parsing).to_string(),
             Location::Shell { name, .. } => name.clone(),
             Location::DiskUsage(p) => crate::tr::tr("Disk kullanımı — {name}").replace("{name}", &display_name(p)),
@@ -131,6 +140,7 @@ pub fn shell_last_segment(parsing: &str) -> &str {
     t.rsplit('\\').next().unwrap_or(t)
 }
 
+pub const HOME_SHELL_PARSING: &str = "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
 const THIS_PC_PARSING: &str = "::{20d04fe0-3aea-1069-a2d8-08002b30309d}";
 
 /// The folder above a shell parsing name, by its text: `…\Internal storage\DCIM` →
@@ -150,8 +160,11 @@ pub fn shell_parent(parsing: &str) -> Location {
             }
         }
     };
-    if up.is_empty() || up.eq_ignore_ascii_case(THIS_PC_PARSING) {
+    if up.is_empty() {
         return Location::Home;
+    }
+    if up.eq_ignore_ascii_case(THIS_PC_PARSING) {
+        return Location::this_pc();
     }
     Location::Shell { parsing: up.to_string(), name: String::new() }
 }
@@ -200,6 +213,9 @@ pub fn pin_name(p: &Path) -> String {
 
 /// "C:\" → "C:", "C:\Users\x" → "x"; on Unix "/" stays "/".
 pub fn display_name(p: &Path) -> String {
+    if matches!(p.to_str().and_then(crate::adb::AdbTarget::parse), Some(crate::adb::AdbTarget::Devices)) {
+        return "ADB".to_string();
+    }
     match p.file_name() {
         Some(n) => redact_credentials(&n.to_string_lossy()),
         None => {
@@ -286,6 +302,11 @@ impl History {
         }
         self.forward.clear();
     }
+    /// Puts `to` in the current place without a step in the history: a search refined as it is typed (issue 2709) is one place to
+    /// go Back from, not one per letter.
+    pub fn replace_current(&mut self, to: Location) {
+        self.current = to.cleaned();
+    }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }
@@ -334,11 +355,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_search_refined_while_typing_is_one_step_back() {
+        let dir = Location::Path(PathBuf::from(r"C:\work"));
+        let mut h = History::new(dir.clone());
+        h.navigate(Location::Search { root: PathBuf::from(r"C:\work"), query: "re".into() });
+        h.replace_current(Location::Search { root: PathBuf::from(r"C:\work"), query: "report".into() });
+        assert_eq!(h.current(), &Location::Search { root: PathBuf::from(r"C:\work"), query: "report".into() });
+        assert_eq!(h.back(), Some(&dir));
+        assert!(!h.can_back());
+    }
+
+    #[test]
     fn desktop_icons_open_here() {
-        assert_eq!(Location::from_shell_name("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Some(Location::Home));
+        assert_eq!(Location::from_shell_name("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Some(Location::this_pc()));
         assert_eq!(Location::from_shell_name("\"::{645FF040-5081-101B-9F08-00AA002F954E}\""), Some(Location::RecycleBin));
         assert_eq!(Location::from_shell_name("shell:RecycleBinFolder"), Some(Location::RecycleBin));
-        assert_eq!(Location::from_shell_name("shell:MyComputerFolder"), Some(Location::Home));
+        assert_eq!(Location::from_shell_name("shell:MyComputerFolder"), Some(Location::this_pc()));
+        assert_eq!(Location::from_shell_name("::{679F85CB-0220-4080-B29B-5540CC05AAB6}"), Some(Location::Home));
         // Control Panel etc. stay with Explorer
         assert_eq!(Location::from_shell_name("::{26EE0668-A00A-44D7-9371-BEB064C98683}"), None);
         assert_eq!(Location::from_shell_name(r"C:\Windows"), None);
@@ -350,9 +383,8 @@ mod tests {
         let pc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
         // a root of the namespace → Home
         assert_eq!(sh("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}").parent(), Some(Location::Home));
-        // a device under This PC → Home (our This PC)
         let dev = format!(r"{pc}\\?\usb#vid_04e8&pid_6860#abc#{{6ac27878-a6fa-4155-ba85-f98f491d4f33}}");
-        assert_eq!(sh(&dev).parent(), Some(Location::Home));
+        assert_eq!(sh(&dev).parent(), Some(Location::this_pc()));
         // storage and folders on it go up one level at a time
         let storage = format!(r"{dev}\SID-{{10001,,128}}");
         let dcim = format!(r"{storage}\{{0001}}");
@@ -429,8 +461,8 @@ mod tests {
     #[test]
 
     #[cfg_attr(not(windows), ignore = "Windows paths and APIs; a Unix test comes when the Mac port uses this")]
-    fn parent_of_root_is_home() {
-        assert_eq!(Location::Path("C:\\".into()).parent(), Some(Location::Home));
+    fn parent_of_drive_root_is_this_pc() {
+        assert_eq!(Location::Path("C:\\".into()).parent(), Some(Location::this_pc()));
         assert_eq!(
             Location::Path("C:\\Users".into()).parent(),
             Some(Location::Path("C:\\".into()))
@@ -458,6 +490,9 @@ mod tests {
 pub fn clean_path(p: &Path) -> PathBuf {
     const B: char = '\\';
     let Some(s) = p.to_str() else { return p.to_path_buf() };
+    if let Some(adb) = crate::adb::clean_adb_url(s) {
+        return PathBuf::from(adb);
+    }
     let lower = s.to_ascii_lowercase();
     let verbatim = s.starts_with("\\\\?\\") || s.starts_with("\\\\.\\");
     if s.contains("://") || lower.starts_with("shell:") || s.starts_with("::") || verbatim {
@@ -558,6 +593,10 @@ mod clean_tests {
         assert_eq!(c("||wsl$|wsl|home".replace('|', "\\").as_str()), "||wsl$|wsl|home");
         assert_eq!(c("||nas|a|b".replace('|', "\\").as_str()), "||nas|a|b");
         assert_eq!(c("ftp://host/a/b"), "ftp://host/a/b");
+        assert_eq!(c("adb://SER"), "adb://SER/sdcard");
+        assert_eq!(c("adb://SER/"), "adb://SER/");
+        assert_eq!(c(r"adb://SER\sdcard\DCIM"), "adb://SER/sdcard/DCIM");
+        assert_eq!(c("adb://"), "adb://");
         assert_eq!(c("shell:Downloads"), "shell:Downloads");
         assert_eq!(c("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
         assert_eq!(c("||?|C:|a/b".replace('|', "\\").as_str()), "||?|C:|a/b");

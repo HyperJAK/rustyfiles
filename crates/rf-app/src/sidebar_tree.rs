@@ -876,11 +876,12 @@ impl SidebarTree {
             let s = cx.global::<crate::settings::Settings>();
             s.windows_file_explorer_theme || s.sidebar_windows_icons
         };
+        let icon = 16. + crate::settings::sidebar_icon_extra(cx.global::<crate::settings::Settings>());
         let root_drive_icon = (windows_icons
             && matches!(root, Some(RootKind::Fixed | RootKind::Removable | RootKind::Network | RootKind::Optical)))
         .then(|| {
             self.images.update(cx, |images, cx| {
-                images.shell_icon_ui(&info.path.to_string_lossy(), 16, cx)
+                images.shell_icon_ui(&info.path.to_string_lossy(), icon as u32, cx)
             })
         })
         .flatten();
@@ -965,13 +966,13 @@ impl SidebarTree {
             .child(
                 div()
                     .relative()
-                    .size(px(16.))
+                    .size(px(icon))
                     .flex_shrink_0()
                     .child(match folder_picture.or(root_drive_icon) {
-                        Some(picture) => img(picture).size(px(16.)).into_any_element(),
-                        None if windows_home => crate::icons::windows_home_icon(px(16.)),
+                        Some(picture) => img(picture).size(px(icon)).into_any_element(),
+                        None if windows_home => crate::icons::windows_home_icon(px(icon)),
                         None => Icon::new(Self::row_icon(root, expanded))
-                            .size(px(16.))
+                            .size(px(icon))
                             .text_color(icon_color)
                             .into_any_element(),
                     })
@@ -1063,7 +1064,9 @@ impl SidebarTree {
 impl Render for SidebarTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
-        self.row_h = if cx.global::<crate::settings::Settings>().sidebar_extra_compact { 22. } else { ROW_H };
+        // (taller by as much as a larger icon chosen in Settings: issue 1888)
+        let s = cx.global::<crate::settings::Settings>();
+        self.row_h = if s.sidebar_extra_compact { 22. } else { ROW_H } + crate::settings::sidebar_icon_extra(s);
         let now = self.now();
         if let Some(row) = self.model.take_scroll_target() {
             // The sidebar is never scrolled under the pointer: a click on a pinned folder, a drive or a tag is a navigation too, and

@@ -222,7 +222,8 @@ pub fn has_thumbnail(e: &Entry) -> bool {
 
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
 pub fn has_sure_thumbnail(e: &Entry) -> bool {
-    if e.is_dir() || e.is_cloud_placeholder() {
+    // (an online-only cloud file only with Settings' cloud thumbnails on: issue 1745)
+    if e.is_dir() || (e.is_cloud_placeholder() && !crate::settings::cloud_thumbnails()) {
         return false;
     }
     matches!(category(e), Category::Image | Category::Video | Category::Pdf)
@@ -236,7 +237,7 @@ pub fn has_sure_thumbnail(e: &Entry) -> bool {
 /// would be its target's).
 pub fn may_have_thumbnail(e: &Entry) -> bool {
     !e.is_dir()
-        && !e.is_cloud_placeholder()
+        && (!e.is_cloud_placeholder() || crate::settings::cloud_thumbnails())
         && !has_sure_thumbnail(e)
         && category(e) != Category::Executable
         && (rf_win::thumbs::has_provider(&e.ext) || PACKAGED_PROVIDERS.contains(&&*e.ext))

@@ -1,8 +1,8 @@
 //! Quick search (Alt+Space by default): a small window over whatever app is in front that finds
 //! installed apps, files and folders (rustyfiles' name index), Chrome / Edge bookmarks, and
 //! offers a web search. A typed calculation is answered first (`calc.rs`; Enter copies). Enter
-//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook, Esc
-//! closes. What is opened often comes first, and what was chosen
+//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook,
+//! Ctrl+Shift+Enter starts an app or program as administrator, Esc closes. What is opened often comes first, and what was chosen
 //! for the same typed letters before comes first of all ("En iyi eşleşme": see `Picks`).
 //!
 //! The hotkey is registered by the running rustyfiles (`rf_win::hotkey`); with "keep running in
@@ -33,8 +33,11 @@ pub const LAUNCH_ARG: &str = "--quick-search";
 const WIDTH: f32 = 680.;
 const ROW_H: f32 = 46.;
 /// How tall the list grows at most before it scrolls, in rows: what the default numbers of results need (4 apps, 7 files,
-/// 3 bookmarks and the web row: 15 rows, and about two more for the section titles), so only a raised number of files scrolls.
+/// 3 bookmarks and the web row: 15 rows), so only a raised number of files scrolls. The section titles have their own room
+/// ([`TITLE_H`]): counting them as result rows would hide entries when the number of files is raised (issue 2287).
 const LIST_ROWS: f32 = 17.;
+/// The height of a section title over its rows (`render`: text_xs, 8 above and 4 below).
+const TITLE_H: f32 = 28.;
 /// What a match on an app's program file name is worth less than the same match on its display name.
 const FILE_NAME_MATCH: i32 = 60;
 /// A run command's rank: under an app whose own name is exactly the query (1000), above every other app.
@@ -1403,6 +1406,16 @@ impl QuickSearch {
         let Some(item) = self.items.get(self.selected).cloned() else { return };
         let engine = cx.global::<Settings>().web_search;
         match (&item.target, how) {
+            (Target::App { id, name }, How::Admin) => {
+                let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
+                launch(move || {
+                    if let Err(e) = rf_win::dock::startapps::launch_as_admin(&app) {
+                        if !rf_win::dock::startapps::is_cancelled(&e) {
+                            log::warn!("quick search: start {} as administrator: {e:#}", app.name);
+                        }
+                    }
+                });
+            }
             (Target::App { id, name }, _) => {
                 let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
                 launch(move || {
@@ -1419,7 +1432,18 @@ impl QuickSearch {
                 rf_win::look::win::allow_any_foreground();
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
-            (Target::Path { path, dir: true }, How::Open) => {
+            (Target::Path { path, dir: false }, How::Admin) => {
+                let p = path.clone();
+                launch(move || {
+                    if let Err(e) = rf_win::dock::startapps::launch_file_as_admin(&p) {
+                        if !rf_win::dock::startapps::is_cancelled(&e) {
+                            log::warn!("quick search: start {} as administrator: {e:#}", p.display());
+                        }
+                    }
+                });
+            }
+            // (a folder has nothing to elevate: it opens as with Enter)
+            (Target::Path { path, dir: true }, How::Open | How::Admin) => {
                 // a folder opens in rustyfiles
                 let msg = path.display().to_string();
                 cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
@@ -1490,11 +1514,15 @@ impl QuickSearch {
         let wid = window.window_handle().window_id();
         let me_hwnd = crate::look::window::hwnd_of(window);
         let query = self.input.read(cx).value().to_string();
-        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        unsafe {
+        #[cfg(windows)]
+        let ui_thread = unsafe {
+            let tid = windows::Win32::System::Threading::GetCurrentThreadId();
             // Release GPUI's mouse capture so the Windows shell OLE drag loop can take over.
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-        }
+            tid
+        };
+        #[cfg(not(windows))]
+        let ui_thread = 0u32;
         rf_win::dnd::drag_asked();
         let (tx, rx) = futures::channel::oneshot::channel::<Result<u32, String>>();
         let path = press.path;
@@ -1536,6 +1564,19 @@ enum How {
     Open,
     ShowInFolder,
     Preview,
+    /// Ctrl+Shift+Enter: an app or a program started with administrator rights (issue 2066: HyperSearch could only start an app
+    /// as the user, Start's "Run as administrator" had no counterpart). Windows asks for consent itself (UAC).
+    Admin,
+}
+
+/// The way a key or click with these modifiers chooses an item.
+fn how_for(control: bool, shift: bool) -> How {
+    match (control, shift) {
+        (true, true) => How::Admin,
+        (true, false) => How::ShowInFolder,
+        (false, true) => How::Preview,
+        (false, false) => How::Open,
+    }
 }
 
 fn open_url(url: String) {
@@ -1569,6 +1610,7 @@ fn should_close_after_drag(effect: u32, me: isize, front: isize) -> bool {
 }
 
 /// The class and the program of a window, for the log: "Chrome_WidgetWin_1 of chrome.exe".
+#[cfg(windows)]
 fn window_owner(hwnd: isize) -> String {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};
@@ -1583,6 +1625,11 @@ fn window_owner(hwnd: isize) -> String {
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     let exe = rf_win::switcher::source::exe_of(pid).and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_else(|| format!("pid {pid}"));
     format!("{class} of {exe}")
+}
+
+#[cfg(not(windows))]
+fn window_owner(_hwnd: isize) -> String {
+    "no window".into()
 }
 
 fn close_later<T>(cx: &mut Context<T>) {
@@ -1642,6 +1689,28 @@ impl QuickSearch {
 
 fn img_el(i: Arc<RenderImage>) -> impl IntoElement {
     gpui_kit::img(i).size(px(28.)).object_fit(ObjectFit::Contain)
+}
+
+/// How tall the result list may grow: the screen sets one limit and [`LIST_ROWS`] the other, and the
+/// section titles get room on top of the rows, so a raised entry count still shows [`LIST_ROWS`]
+/// results instead of fewer (issue 2287).
+fn list_height(max_h: f32, notes: f32, titles: usize) -> f32 {
+    (max_h - 61. - 31. - notes).min(ROW_H * LIST_ROWS + TITLE_H * titles as f32).max(ROW_H * 2.)
+}
+
+/// Small rustyfiles mark shown in the HyperSearch box so users know which app owns the Alt+Space overlay (issue 2295).
+fn hypersearch_logo() -> Option<AnyElement> {
+    static LOGO: std::sync::OnceLock<Option<Arc<RenderImage>>> = std::sync::OnceLock::new();
+    let img = LOGO.get_or_init(|| crate::brand::small_logo_image(40)).clone()?;
+    Some(
+        div()
+            .id("qs-brand")
+            .flex_shrink_0()
+            .opacity(0.85)
+            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("rustyfiles HyperSearch").build(w, cx))
+            .child(gpui_kit::img(img).size(px(20.)).object_fit(ObjectFit::Contain))
+            .into_any_element(),
+    )
 }
 
 impl Render for QuickSearch {
@@ -1770,11 +1839,15 @@ impl Render for QuickSearch {
                         }
                         this.selected = ix;
                         let m = ev.modifiers();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(how_for(m.control, m.shift), cx);
                     })),
             );
         }
+        // the section titles are list children too: the height they take is not a result row's
+        let titles = child - n;
         let on_answer = matches!(self.items.get(self.selected), Some(Item { target: Target::Calc { .. }, .. }));
+        // an app or a file can be started as administrator (issue 2066); the hint shows only for those
+        let on_program = matches!(self.items.get(self.selected), Some(Item { target: Target::App { .. } | Target::Path { dir: false, .. }, .. }));
         let width = WIDTH;
         let vh = window.viewport_size().height;
         let max_h = self.max_h;
@@ -1782,7 +1855,7 @@ impl Render for QuickSearch {
         let notes = if self.index_building || self.index_off { 26. } else { 0. };
         // (at most LIST_ROWS rows tall, then it scrolls: with the number of files raised to 60 the window grew to most of the
         // screen's height, issue 2287)
-        let list_max = (max_h - 61. - 31. - notes).min(ROW_H * LIST_ROWS).max(ROW_H * 2.);
+        let list_max = list_height(max_h, notes, titles);
         if std::mem::take(&mut self.reveal) {
             self.scroll.scroll_to_item(selected_child);
         }
@@ -1796,7 +1869,7 @@ impl Render for QuickSearch {
             .size_full()
             .bg(fill)
             .text_color(p.text)
-            .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                 if this.dragging {
                     cx.stop_propagation();
                     return;
@@ -1806,12 +1879,15 @@ impl Render for QuickSearch {
                     "down" if n > 0 => {
                         this.selected = (this.selected + 1) % n;
                         this.reveal = true;
+                        // the keyboard stays in the search box while it walks the list, so typing keeps working (issue 2287)
+                        this.input.update(cx, |s, cx| s.focus(window, cx));
                         cx.stop_propagation();
                         cx.notify();
                     }
                     "up" if n > 0 => {
                         this.selected = (this.selected + n - 1) % n;
                         this.reveal = true;
+                        this.input.update(cx, |s, cx| s.focus(window, cx));
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -1822,7 +1898,7 @@ impl Render for QuickSearch {
                     }
                     "enter" => {
                         cx.stop_propagation();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(how_for(m.control, m.shift), cx);
                     }
                     "escape" => {
                         cx.stop_propagation();
@@ -1848,7 +1924,8 @@ impl Render for QuickSearch {
                                     d.child(crate::seasonal::frost_corners(corner, 0., p.dark))
                                 })
                                 .child(Icon::new(L::Search).size(px(20.)).text_color(p.text_secondary))
-                                .child(div().flex_1().text_lg().child(crate::text_menu::input(&self.input).appearance(false))),
+                                .child(div().flex_1().text_lg().child(crate::text_menu::input(&self.input).appearance(false)))
+                                .children(hypersearch_logo()),
                         )
                         .when(n > 0 || self.index_building, |d| d.child(div().h(px(1.)).w_full().bg(p.divider)))
                         .when(self.index_building, |d| {
@@ -1857,7 +1934,9 @@ impl Render for QuickSearch {
                         .when(self.index_off && n > 0, |d| {
                             d.child(div().px_4().pt_2().text_xs().text_color(p.text_tertiary).child(t!("Dosya araması kapalı: Ayarlar'da ad dizinini açın")))
                         })
-                        .child(div().id("qs-list").max_h(px(list_max)).overflow_y_scroll().track_scroll(&self.scroll).child(list))
+                        // (the list itself is the scrolled element: the scroll handle indexes its children, the section
+                        // titles and the rows, so bringing the selected row into view works past the first one, issue 2287)
+                        .child(list.id("qs-list").max_h(px(list_max)).overflow_y_scroll().track_scroll(&self.scroll))
                         .when(n > 0, |d| {
                             d.child(
                                 h_flex()
@@ -1870,6 +1949,7 @@ impl Render for QuickSearch {
                                     .text_xs()
                                     .text_color(p.text_tertiary)
                                     .when(!on_answer, |d| d.child(t!("Enter: aç")).child(t!("Ctrl+Enter: klasörde göster")).child(t!("Shift+Enter: önizle")))
+                                    .when(on_program, |d| d.child(t!("Ctrl+Shift+Enter: yönetici olarak")))
                                     .when(on_answer, |d| d.child(format!("Enter: {}", t!("Panoya kopyala"))))
                                     .child(t!("Esc: kapat")),
                             )
@@ -1915,6 +1995,27 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ctrl_shift_enter_starts_as_administrator_and_the_other_keys_keep_their_meaning() {
+        use super::{How, how_for};
+        assert!(matches!(how_for(true, true), How::Admin));
+        assert!(matches!(how_for(true, false), How::ShowInFolder));
+        assert!(matches!(how_for(false, true), How::Preview));
+        assert!(matches!(how_for(false, false), How::Open));
+    }
+
+    #[test]
+    fn the_section_titles_do_not_take_result_rows_away() {
+        use super::{LIST_ROWS, ROW_H, TITLE_H, list_height};
+        // a full list: best match, apps, settings, files, bookmarks, web
+        let titles = 6;
+        let entries = |h: f32| ((h - TITLE_H * titles as f32) / ROW_H).floor();
+        assert_eq!(entries(list_height(1600., 0., titles)), LIST_ROWS, "a raised entry count shows every visible row");
+        // a short screen still sets the height, and two rows stay
+        assert!(list_height(400., 0., titles) <= 400. - 61. - 31.);
+        assert_eq!(list_height(150., 26., titles), ROW_H * 2.);
+    }
+
     #[test]
     fn the_search_uses_the_file_managers_backdrop() {
         use super::{BackdropPref, search_background};

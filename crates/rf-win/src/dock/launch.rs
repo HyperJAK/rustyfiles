@@ -11,6 +11,7 @@ use super::model::{ClickAction, IconSource, Launch};
 /// Starts an app (a middle click starts another instance of one that is running: the same call). Packaged apps go through the
 /// application activation manager, everything else through the shell's "open", as a double click in Explorer would.
 pub fn start(launch: &Launch) -> anyhow::Result<()> {
+    let_started_app_take_front();
     match launch {
         Launch::Link(p) => open_with_shell(p.as_os_str(), "", None),
         Launch::Exe { path, args } => open_with_shell(path.as_os_str(), args, path.parent()),
@@ -25,6 +26,7 @@ pub fn start(launch: &Launch) -> anyhow::Result<()> {
 /// parameters.
 pub fn open_files(launch: &Launch, files: &[std::path::PathBuf]) -> anyhow::Result<()> {
     anyhow::ensure!(!files.is_empty(), "no files");
+    let_started_app_take_front();
     let quoted = quote_all(files);
     match launch {
         Launch::Exe { path, args } => open_with_shell(path.as_os_str(), &after(args, &quoted), path.parent()),
@@ -38,6 +40,16 @@ pub fn open_files(launch: &Launch, files: &[std::path::PathBuf]) -> anyhow::Resu
             }
         }
     }
+}
+
+/// Hands the right to take the foreground on to whatever the start brings up. The dock's islands are never activated, so the
+/// program the user clicked to start is not started from the window in front, and Windows kept it from coming forward: a program
+/// that hides its window when that window is not in front (a tray app's panel, or a running instance that a second start only asks
+/// to show itself) showed it for a moment and took it away (issue 2636). The dock's process took the click, the last input, so it
+/// may hand the right on; Explorer's taskbar, in front when clicked, does the same by being in front.
+fn let_started_app_take_front() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// The program behind a running window (for an app the dock has no way to start: it is given the files the same way).

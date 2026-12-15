@@ -38,6 +38,9 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
 
 pub(crate) fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
     ensure_com();
+    // (issue 1414: the engine's own questions, "delete for good?", "file in use", were drawn light with Windows in dark mode; they
+    // take the process's preferred theme, as Windows' menus do.)
+    crate::menu_theme::apply();
     let op: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL)? };
     unsafe { op.SetOperationFlags(FILEOPERATION_FLAGS(flags))? };
     let owner = DIALOG_OWNER.load(std::sync::atomic::Ordering::Relaxed);
@@ -194,9 +197,56 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
     delete_through_engine(paths, permanent, flags, quiet_tracker())
 }
 
+/// Whether this account may delete `path` itself, without an administrator: the item opens for `DELETE` access (which Windows also
+/// grants through `FILE_DELETE_CHILD` on its folder). An item that is in use answers a sharing or lock violation: the access itself
+/// was granted, so it counts as deletable (the delete then says it is in use, as for any item). Links are looked at, not followed.
+pub fn can_delete(path: &Path) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    let w = if path.is_absolute() { crate::wide::long_path(path) } else { wide(path.as_os_str()) };
+    match unsafe {
+        CreateFileW(
+            PCWSTR(w.as_ptr()),
+            DELETE_ACCESS,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    } {
+        Ok(h) => {
+            let _ = unsafe { CloseHandle(h) };
+            true
+        }
+        Err(e) => e.code() == ERROR_SHARING_VIOLATION.to_hresult() || e.code() == ERROR_LOCK_VIOLATION.to_hresult(),
+    }
+}
+
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    // An item named like a device (`nul`) is removed here by its `\\?\` name: neither the engine nor a plain file call reaches it
+    // ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take such an item.
+    let rest: Vec<PathBuf>;
+    let paths = if permanent && paths.iter().any(|p| device_named(p)) {
+        for p in paths.iter().filter(|p| device_named(p)) {
+            remove_device_named(p)?;
+            if let Some(dir) = p.parent() {
+                crate::shell::notify_updated(dir);
+            }
+        }
+        rest = paths.iter().filter(|p| !device_named(p)).cloned().collect();
+        if rest.is_empty() {
+            return Ok(true);
+        }
+        &rest[..]
+    } else {
+        paths
+    };
     let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
     if guard::plan(op_kind, guard::shell_present()) == Plan::Own {
         let threads = crate::fastdelete::threads_for(paths);
@@ -224,6 +274,33 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
     // prompt stays (FOFX_SHOWELEVATIONPROMPT), only the confirmation is answered.
     let retry = FOF_NOCONFIRMATION.0 as u32 | FOFX_SHOWELEVATIONPROMPT.0;
     if tracker.in_use.is_some() { quietly(paths.to_vec(), Held::Delete, retry, tracker, run) } else { run(paths, 0, tracker) }
+}
+
+/// Whether Windows reads the full path `p` as a device instead of the file of that name: `C:\x\nul` means `\\.\nul` (on Windows 10
+/// also `con`, `aux`, `com1`…, with or without an extension). Such a file can exist all the same (made by its `\\?\` name: a
+/// script's `> nul` run in Git Bash leaves one), and then no plain file call and no shell item reaches it: it was listed and could
+/// not be deleted. Asked of Windows itself, as the names differ between its versions. Reads no disk.
+pub fn device_named(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+    let w = wide(p);
+    let (dev, verbatim): (Vec<u16>, Vec<u16>) = (r"\\.\".encode_utf16().collect(), r"\\?\".encode_utf16().collect());
+    // (a path that is a device's or a `\\?\` one already says what it means; a shell name or an FTP address is no path)
+    if !p.is_absolute() || w.starts_with(&dev) || w.starts_with(&verbatim) {
+        return false;
+    }
+    // a device's name is short (`\\.\CONIN$`): a longer answer does not fit and is not one
+    let mut full = [0u16; 16];
+    let n = unsafe { GetFullPathNameW(PCWSTR(w.as_ptr()), Some(&mut full), None) } as usize;
+    n > 0 && n < full.len() && full.starts_with(&dev)
+}
+
+/// Removes an item [`device_named`] for good, by its `\\?\` name, which Windows takes as written.
+fn remove_device_named(p: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut w = crate::wide::long_path(p);
+    w.pop(); // NUL
+    let p = PathBuf::from(std::ffi::OsString::from_wide(&w));
+    if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
 }
 
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
@@ -716,6 +793,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A file called `nul` (made by its `\\?\` name) was listed and could not be deleted: its plain path means the NUL device.
+    #[test]
+    fn a_file_named_like_a_device_is_deleted_for_good() {
+        let d = scratch("device-name");
+        let nul = d.join("nul");
+        let verbatim = PathBuf::from(format!(r"\\?\{}", nul.display()));
+        std::fs::write(&verbatim, b"x").unwrap();
+        std::fs::write(d.join("nulx.txt"), b"x").unwrap();
+        assert!(device_named(&nul));
+        assert!(!device_named(&d.join("nulx.txt")) && !device_named(&d) && !device_named(&verbatim));
+        assert!(!device_named(Path::new(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\nul")));
+        assert!(std::fs::remove_file(&nul).is_err() && verbatim.exists(), "a plain delete does not reach it");
+        assert!(delete_tracked(std::slice::from_ref(&nul), true, quiet_tracker()).unwrap());
+        assert!(!verbatim.exists());
+        assert!(d.join("nulx.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

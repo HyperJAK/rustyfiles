@@ -475,6 +475,24 @@ pub(crate) fn temp_root() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-arsiv")
 }
 
+/// The copies the last drag out of an archive was made of, each with the member it was extracted from. A drop only sees the
+/// copies in TEMP; let go in the archive's folder they came from they were added to it again as "x (2)".
+static DRAGGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Remembers that `copies` were extracted from `members` (in order) for a drag out of an archive.
+pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
+    if let Ok(mut d) = DRAGGED.lock() {
+        *d = copies.iter().cloned().zip(members.iter().cloned()).collect();
+    }
+}
+
+/// The archive members a drop's `sources` were extracted from, when every one of them is a copy made for the last drag out of an
+/// archive; None for anything else.
+pub(crate) fn dragged_members(sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let d = DRAGGED.lock().ok()?;
+    sources.iter().map(|s| d.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
+}
+
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and
 /// returns where each one landed, in order. Only the selected members are decoded; paths that
 /// exist on disk pass through unchanged.
@@ -612,6 +630,45 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
     });
 }
 
+/// Whether `p` lies inside an archive, told by the names of its folders alone (no disk access, for the UI thread): an archive there
+/// cannot be listed in place, only the archive file on the disk can (issue 1118).
+pub fn is_nested(p: &Path) -> bool {
+    p.parent().is_some_and(is_browsable_path_by_name)
+}
+
+/// Opens an archive that lies inside another one like a folder: it is extracted first (Status Center shows the progress), and
+/// `then` gets the extracted copy, an archive on the disk that browses like any other.
+///
+/// WHY (issue 1118: "foo.7z/bar.7z/" showed an empty folder). A path inside an archive is split at its first archive, so the inner
+/// archive was taken for a folder of the outer one and listed with nothing in it. A first version: the address shows the copy's
+/// place in the temp folder, and changes made inside it do not go back into the outer archive.
+pub fn open_nested(cx: &mut gpui_kit::App, path: PathBuf, then: impl FnOnce(PathBuf, &mut gpui_kit::App) + 'static) {
+    let title = format!("{} {}", t!("Arşivden açılıyor:"), names(std::slice::from_ref(&path)));
+    let copy: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let put = copy.clone();
+    crate::status_center::start_with(
+        cx,
+        title,
+        move |t| {
+            let cancel = t.cancel.clone();
+            let mut prog = crate::status_center::archive_progress_pub(&t);
+            match extract_items(&[path], &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
+                Ok(mut r) => {
+                    *put.lock().unwrap() = r.pop();
+                    Ok(true)
+                }
+                Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => Ok(false),
+                Err(e) => Err(e),
+            }
+        },
+        Some(Box::new(move |ok, cx| {
+            if let Some(p) = copy.lock().unwrap().take().filter(|_| ok) {
+                then(p, cx);
+            }
+        })),
+    );
+}
+
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
 /// paste what was there before), the items are extracted, then the copies go on the clipboard
 /// unless something else was copied meanwhile. Cut copies: the archive is left as it is.
@@ -683,12 +740,28 @@ pub fn real_copy(path: &Path) -> Option<PathBuf> {
 
 /// [`real_copy`] that can be given up part way: `cancelled` is asked while the member is decoded (the partial file is removed).
 pub fn real_copy_with(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    copy_up_to(path, AUTO_COPY_MAX, cancelled)
+}
+
+/// Pictures inside archives up to this size are extracted for their thumbnails (issue 2529).
+const THUMB_COPY_MAX: u64 = 32 << 20;
+
+/// The file a picture inside an archive is pictured from in a folder's tiles (Settings' "thumbnails inside archives", issue 2529):
+/// extracted once, as [`real_copy`] is, and only for a picture of up to [`THUMB_COPY_MAX`]. Blocking: the thumbnail workers call it.
+pub fn thumb_copy(path: &Path) -> Option<PathBuf> {
+    if !rf_win::fileactions::is_image(path) {
+        return None;
+    }
+    copy_up_to(path, THUMB_COPY_MAX, &|| false)
+}
+
+fn copy_up_to(path: &Path, max: u64, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let (archive, inner) = split(path)?;
     let key = (archive.clone(), mtime_ms(&archive), inner);
     if let Some(p) = LOOK_COPIES.lock().unwrap().as_ref().and_then(|m| m.get(&key).cloned()).filter(|p| p.exists()) {
         return Some(p);
     }
-    match extract_items_max(&[path.to_path_buf()], Some(AUTO_COPY_MAX), cancelled, &mut |_| {}) {
+    match extract_items_max(&[path.to_path_buf()], Some(max), cancelled, &mut |_| {}) {
         Ok(mut v) => {
             let p = v.pop()?;
             let mut g = LOOK_COPIES.lock().unwrap();
@@ -752,6 +825,15 @@ fn names(paths: &[PathBuf]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 1118: an archive inside an archive is told by its folders' names; one on the disk is not nested.
+    #[test]
+    fn an_archive_in_an_archive_is_nested() {
+        assert!(super::is_nested(Path::new(r"C:\x\foo.7z\bar.7z")));
+        assert!(super::is_nested(Path::new(r"C:\x\foo.zip\deep\bar.zip")));
+        assert!(!super::is_nested(Path::new(r"C:\x\bar.7z")));
+        assert!(!super::is_nested(Path::new(r"C:\x\zips\bar.7z")));
+    }
+
     use super::*;
 
     #[test]
@@ -879,6 +961,22 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_drag_out_of_an_archive_dropped_back_where_it_came_from_is_known_by_its_members() {
+        let zip = PathBuf::from(r"C:\a\paket.zip");
+        let members = vec![zip.join("doc.txt"), zip.join("sub").join("pic.png")];
+        let copies = vec![PathBuf::from(r"C:\t\paket-1\doc.txt"), PathBuf::from(r"C:\t\paket-1\sub\pic.png")];
+        note_dragged(&members, &copies);
+        assert_eq!(dragged_members(&copies), Some(members.clone()));
+        assert_eq!(dragged_members(&copies[..1]), Some(members[..1].to_vec()));
+        // the copy dropped back into the archive's folder it came from is a drop into its own folder; into another folder it is not
+        let doc = dragged_members(&copies[..1]).unwrap();
+        assert!(rf_win::dnd::is_invalid_drop(&doc, &zip));
+        assert!(!rf_win::dnd::is_invalid_drop(&doc, &zip.join("sub")));
+        // a drop that has anything else in it is a plain drop
+        assert_eq!(dragged_members(&[copies[0].clone(), PathBuf::from(r"C:\other.txt")]), None);
     }
 
     #[test]

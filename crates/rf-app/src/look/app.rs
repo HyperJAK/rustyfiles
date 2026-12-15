@@ -159,7 +159,9 @@ fn handle(msg: Msg, cx: &mut App) {
         }
         Msg::Quit => {
             // A standalone rustyfiles picker can send Quit as it hands back the save path.
-            if cx.default_global::<PngSaves>().request_quit() {
+            if LookManager::asks_before_quitting(cx) {
+                // changes not saved in a comparison: it asks about them instead (issue 1914)
+            } else if cx.default_global::<PngSaves>().request_quit() {
                 quit(cx);
             } else {
                 log::debug!("look: waiting for pending PNG saves before quitting");
@@ -237,6 +239,7 @@ pub fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         rf_win::shell::mark_ui_thread();
         gpui_kit::init(cx);
+        crate::follow_pointer_hiding(cx);
         // rustyfiles'ın ayarları: yalnız dil, tema, tarih biçimi için okunur, asla yazılmaz
         cx.set_global(crate::settings::Settings::load());
         if !rf_win::encoding::user_locale_is_turkish() {

@@ -39,6 +39,172 @@ pub enum MenuIcon {
     Mask(Arc<rf_win::ctxmenu::ShellIcon>),
     /// A colored dot (tags).
     Dot(Hsla),
+    /// A whole row painted by a shell extension (an owner-drawn item: Bandizip's archive preview, Honeyview's thumbnail): shown in
+    /// place of an icon and a label, as Explorer's menu shows it. Shared, as the extension may paint it again while the menu is
+    /// open (`ctx_menu`: what it shows was not ready yet).
+    Picture(PictureCell),
+}
+
+/// A picture row's picture, replaced when its extension paints it again.
+pub type PictureCell = Rc<RefCell<Picture>>;
+
+/// How far in, at most, a picture row's painting may start for it to be an icon put in the icons' column (menu pixels).
+const ICON_LEAD_MAX: f32 = 24.;
+
+/// A row an extension painted, in the menu's pixels.
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    pub w: f32,
+    pub h: f32,
+    /// Where its painting starts from the left (its icon, as a rule): put in the column of the other rows' icons.
+    pub ink_x: f32,
+    /// Its lines drawn again in the menu's own way, from what the extension drew (`rf_win::menu_look::Drawn`); empty: the
+    /// picture is shown as it was painted.
+    pub lines: Vec<DrawnLine>,
+    /// The icon a line of its own without one gets (the extension's, from a row of its own in the menu).
+    pub fallback_icon: Option<Arc<RenderImage>>,
+    /// Not painted yet (a helper process paints it, `rf_win::menu_rows`): meanwhile the row is a row of text with this icon, as
+    /// without the switch, and a row without text is not shown.
+    pub waiting: Option<MenuIcon>,
+}
+
+/// A line of an extension's row as the menu draws it: indented as the extension indented it, with its icon in the icons' column and
+/// its text in the menu's font; or an image (a thumbnail) on a line of its own.
+#[derive(Clone)]
+pub struct DrawnLine {
+    pub indent: f32,
+    pub icon: Option<Arc<RenderImage>>,
+    pub text: Option<SharedString>,
+    /// Written centred across the row (Bandizip's "Opening…"): no icon, no indent.
+    pub centred: bool,
+    pub image: Option<(Arc<RenderImage>, f32, f32)>,
+}
+
+impl DrawnLine {
+    fn height(&self, m: &Metrics) -> f32 {
+        match &self.image {
+            Some((_, _, h)) => (h + 2. * PICTURE_PAD).max(m.row_h),
+            None => m.row_h,
+        }
+    }
+}
+
+/// An extension's drawing (device pixels) as the menu's lines (menu pixels at `scale`): each text a line, with the icon beside it on
+/// its left; each image a line; in the order they were drawn from the top, indented as far as they were from the line furthest left.
+fn drawn_lines(drawn: &[rf_win::menu_look::Drawn], row_w: i32, scale: f32, fallback: Option<&Arc<RenderImage>>, cx: &mut App) -> Vec<DrawnLine> {
+    use rf_win::menu_look::Drawn;
+    let is_icon = |p: &rf_win::ctxmenu::ShellIcon| p.width <= 32 && p.height <= 32;
+    let mut icons: Vec<(i32, i32, &rf_win::ctxmenu::ShellIcon)> =
+        drawn.iter().filter_map(|d| if let Drawn::Picture { x, y, picture } = d { is_icon(picture).then_some((*x, *y, picture)) } else { None }).collect();
+    // (top, where its icon column starts, the line)
+    let mut lines: Vec<(i32, Option<i32>, DrawnLine)> = Vec::new();
+    for d in drawn {
+        match d {
+            Drawn::Text { x, top, right, bottom, text, centred } => {
+                // its icon: on its line, the nearest on its left
+                let ix = icons
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (ix, iy, p))| *iy < *bottom && iy + p.height as i32 > *top && *ix < *x)
+                    .max_by_key(|(_, (ix, _, _))| *ix)
+                    .map(|(i, _)| i);
+                let icon = ix.map(|i| icons.remove(i));
+                // centred across the row, asked for (DT_CENTER) or placed so by the extension (Bandizip's "Opening…")
+                let middle = (x + right) / 2;
+                let centred = *centred || (icon.is_none() && *x > 32 && (middle - row_w / 2).abs() <= (row_w / 40).max(6));
+                // where its icon is, or would be: a text without one starts an icon's width and a pixel after it
+                let slot = icon.map(|(ix, _, _)| ix).unwrap_or(x - (16. * scale) as i32 - 1);
+                let line = DrawnLine {
+                    indent: 0.,
+                    icon: icon.and_then(|(_, _, p)| shell_icon(p, cx)),
+                    text: Some(text.trim().to_string().into()),
+                    centred,
+                    image: None,
+                };
+                lines.push(((top + bottom) / 2, (!centred).then_some(slot), line));
+            }
+            Drawn::Picture { x, y, picture } if !is_icon(picture) => {
+                if let Some(img) = shell_icon(picture, cx) {
+                    let line = DrawnLine {
+                        indent: 0.,
+                        icon: None,
+                        text: None,
+                        centred: false,
+                        image: Some((img, picture.width as f32 / scale, picture.height as f32 / scale)),
+                    };
+                    // (in the text's column, after the line's icon: not indented)
+                    lines.push((y + picture.height as i32 / 2, None, line));
+                }
+            }
+            _ => {}
+        }
+    }
+    let left = lines.iter().filter_map(|(_, slot, _)| *slot).min().unwrap_or(0);
+    for (_, slot, line) in lines.iter_mut() {
+        if let Some(slot) = slot {
+            line.indent = (*slot - left) as f32 / scale;
+        }
+    }
+    // in the order they stand from the top (by their middles: Honeyview's thumbnail starts higher than its title but is below it)
+    lines.sort_by_key(|(middle, _, _)| *middle);
+    let mut lines: Vec<DrawnLine> = lines.into_iter().map(|(_, _, l)| l).collect();
+    // the first line, the row's title (Bandizip's "Archive preview", Honeyview's "View with Honeyview"), takes the extension's own
+    // icon from its row in the menu, where there is one
+    if let Some(first) = lines.first_mut().filter(|l| !l.centred && l.image.is_none() && l.indent == 0.)
+        && let Some(icon) = fallback
+    {
+        first.icon = Some(icon.clone());
+    }
+    lines
+}
+
+impl Picture {
+    /// From a shell picture (device pixels, premultiplied BGRA), at the menus' scale.
+    pub fn of(
+        picture: &rf_win::ctxmenu::ShellIcon,
+        drawn: &[rf_win::menu_look::Drawn],
+        fallback_icon: Option<Arc<RenderImage>>,
+        cx: &mut App,
+    ) -> Option<Picture> {
+        let image = shell_icon(picture, cx)?;
+        let lines = drawn_lines(drawn, picture.width as i32, menu_scale(), fallback_icon.as_ref(), cx);
+        let scale = menu_scale();
+        let w = picture.width as usize;
+        let inked = |x: usize| picture.bgra.chunks_exact(4).skip(x).step_by(w).any(|px| px[3] > 0);
+        // where the painting starts, and its first piece (its icon, as a rule): an icon narrower than the icon box stands centred in
+        // it, as in the other rows, so the box's start is what lines up
+        let first = (0..w).find(|&x| inked(x)).unwrap_or(0);
+        let end = (first..w).find(|&x| !inked(x) && !inked((x + 1).min(w - 1))).unwrap_or(w);
+        let icon_box = 16. * scale;
+        let ink = if ((end - first) as f32) < icon_box { (first + end) as f32 / 2. - icon_box / 2. } else { first as f32 }.max(0.) / scale;
+        // (only a start near the left edge is an icon to line up; one further in is a text placed on its own, as Bandizip's
+        // centred "Opening…", and stays where it is)
+        let ink_x = if ink <= ICON_LEAD_MAX { ink } else { 0. };
+        Some(Picture { image, w: picture.width as f32 / scale, h: picture.height as f32 / scale, ink_x, lines, fallback_icon, waiting: None })
+    }
+
+    /// A row whose painting has not come yet: shown as its text, with `icon` ([`Picture::waiting`]).
+    pub fn waiting(icon: MenuIcon, fallback_icon: Option<Arc<RenderImage>>, cx: &mut App) -> Picture {
+        let blank = rf_win::ctxmenu::ShellIcon { width: 1, height: 1, bgra: vec![0; 4], monochrome: false };
+        let image = shell_icon(&blank, cx).unwrap_or_else(|| Arc::new(RenderImage::new(Vec::new())));
+        Picture { image, w: 0., h: 0., ink_x: 0., lines: Vec::new(), fallback_icon, waiting: Some(icon) }
+    }
+}
+
+/// The icon a row shows beside its text: a picture row's waiting for its painting, as without the switch ([`Picture::waiting`]).
+fn text_icon(icon: &MenuIcon) -> MenuIcon {
+    match icon {
+        MenuIcon::Picture(cell) => cell.borrow().waiting.clone().unwrap_or(MenuIcon::None),
+        other => other.clone(),
+    }
+}
+
+/// Draws the open menu again (a picture row's picture changed).
+pub fn refresh_open(cx: &mut App) {
+    if let Some(h) = host(cx) {
+        h.view.update(cx, |_, cx| cx.notify());
+    }
 }
 
 #[derive(Clone)]
@@ -168,12 +334,23 @@ impl Item {
     fn height(&self, m: &Metrics) -> f32 {
         match self {
             Item::Separator => m.sep_h,
+            // (not painted yet: a row of text, as without the switch, and nothing without text)
+            Item::Action { icon: MenuIcon::Picture(cell), label, .. } if cell.borrow().waiting.is_some() => {
+                if label.is_empty() { 0. } else { m.row_h }
+            }
+            Item::Action { icon: MenuIcon::Picture(cell), .. } => {
+                let pic = cell.borrow();
+                // as tall as its extension measured it, once, as a Windows menu does: Bandizip measures the room of its list (in the
+                // menu's rows) and paints in it, "Opening…" in the middle while it reads the archive, then the list
+                if pic.lines.is_empty() { (pic.h + 2. * PICTURE_PAD).max(m.row_h) } else { lines_room(&pic, m).1.max(m.row_h) }
+            }
             _ => m.row_h,
         }
     }
     fn selectable(&self) -> bool {
         match self {
             Item::Separator => false,
+            Item::Action { icon: MenuIcon::Picture(cell), label, .. } if cell.borrow().waiting.is_some() && label.is_empty() => false,
             Item::Action { enabled, .. } => *enabled,
             Item::Sub { .. } => true,
             Item::Pair { .. } => true,
@@ -248,6 +425,111 @@ pub enum Pending {
     Failed,
 }
 
+/// Above and below a picture row shown as it was painted (`MenuIcon::Picture`), and at its sides.
+const PICTURE_PAD: f32 = 2.;
+
+/// Where an extension's lines ([`DrawnLine`]) stand in the room it measured for its row (`pic.h`, measured once, as a Windows menu
+/// measures a row): the gap above the first line, and the row's height. See [`lines_frame`].
+fn lines_room(pic: &Picture, m: &Metrics) -> (f32, f32) {
+    let lines: f32 = pic.lines.iter().map(|l| l.height(m)).sum();
+    // the liquid look's capsule is shorter than its row (`highlight_capsule_over`); the classic highlight is the row
+    let inset = if m.hl_h > 0. { m.row_h - m.hl_h } else { 0. };
+    lines_frame(pic.h, lines, m.row_h, inset, menu_scale())
+}
+
+/// The room an extension measured (`room`) is lines of the menu's row height (`row_h`: it measured with it, as `note_scale` hands
+/// it over) and a frame round them: Bandizip measures seven lines and 7 px, writes its first line 2 px down and leaves 5 below it.
+/// The lines (`lines`, their height together) are centred in the row's highlight, as a row's text is centred in it, in whole device
+/// pixels at `scale`: the highlight leaves `inset` of the row above and below it together (half above, half below, each landing on
+/// whole pixels as the layout rounds them), and the frame grows by a pixel when what is left round the lines would not split evenly.
+/// The room is never made smaller than measured, nor the highlight smaller than the lines. The lines the extension left empty (an
+/// archive of two files, in its room for six) stay at the bottom, as it paints them. Gives the gap above the first line and the row's
+/// height.
+fn lines_frame(room: f32, lines: f32, row_h: f32, inset: f32, scale: f32) -> (f32, f32) {
+    let device = |v: f32| (v * scale).round() as i32;
+    let (room, lines) = (device(room).max(device(lines)), device(lines));
+    let frame = (room - lines) % device(row_h).max(1);
+    // the lines and the empty ones below them
+    let block = room - frame;
+    // the highlight's gaps: its edges at inset / 2 from the row's, rounded (the same in any row: rows start on whole pixels)
+    let (half, h) = (inset * scale / 2., (block + frame) as f32);
+    let (above, below) = (half.round() as i32, (h - (h - half).round()) as i32);
+    let mut frame = frame.max(above + below);
+    frame += (frame - above - below) % 2;
+    ((above + (frame - above - below) / 2) as f32 / scale, (block + frame) as f32 / scale)
+}
+
+/// The scale of the window the last menu was opened from (as f32 bits): shell extensions paint owner-drawn rows in device pixels.
+static MENU_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// The scale of the window the last menu was opened from (1.0 before any).
+pub fn menu_scale() -> f32 {
+    f32::from_bits(MENU_SCALE.load(std::sync::atomic::Ordering::Relaxed)).max(0.5)
+}
+
+/// A row's padding at its leading edge, and the gap between its columns (`row_content`): where its icon's column starts.
+fn row_padding() -> f32 {
+    if crate::settings::compact_menus() { 8. } else { 12. }
+}
+
+/// [`note_scale`], from a window as it is drawn, when its scale, theme, text size or font changed since the last time: a menu can
+/// be built ahead of a right click (Settings › "Prepare the menu ahead"), before any opens from it.
+pub fn note_look(window: &Window, cx: &App) {
+    static LAST: std::sync::Mutex<Option<(u32, bool, bool, bool, u32, String)>> = std::sync::Mutex::new(None);
+    let key = (
+        window.scale_factor().to_bits(),
+        Palette::for_window(window).dark,
+        crate::settings::compact_menus(),
+        context_liquid(window, cx),
+        f32::from(window.rem_size()).to_bits(),
+        gpui_kit::component::theme::Theme::global(cx).font_family.to_string(),
+    );
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref() != Some(&key) {
+        *last = Some(key);
+        note_scale(window, cx);
+    }
+}
+
+/// Notes the scale and the look of `window`, where menus open, for the rows shell extensions paint themselves: how wide, in device
+/// pixels, such a row is to be (one that takes the menu's width), and the font and colours they are to paint with
+/// (`rf_win::menu_look`: they ask Windows for the menu's, and are answered with ours).
+pub fn note_scale(window: &Window, cx: &App) {
+    let scale = window.scale_factor();
+    MENU_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let width = menu_w() - 2. * liquid::metrics(false).pad_x - row_padding();
+    rf_win::ctxmenu::set_picture_width((width * scale).round() as i32);
+    let p = Palette::for_window(window);
+    let colorref = |c: Hsla| {
+        let c = gpui_kit::Rgba::from(c);
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+        byte(c.r) | byte(c.g) << 8 | byte(c.b) << 16
+    };
+    // (as the rows' own text and icons, at Settings › Appearance › "Text size")
+    let text_px = if crate::settings::compact_menus() { f32::from(compact_text()) } else { f32::from(rems(0.875).to_pixels(window.rem_size())) };
+    rf_win::menu_look::set_look(Some(rf_win::menu_look::MenuLook {
+        // (the theme's font: the window's text style can be gpui's own default when it is read here)
+        font: gpui_kit::component::theme::Theme::global(cx).font_family.to_string(),
+        font_px: (text_px * scale).round() as i32,
+        // (the rows of the look the file list's context menu has: an extension measures its row in them, `lines_frame`)
+        line_px: (liquid::metrics(context_liquid(window, cx)).row_h * scale).round() as i32,
+        icon_gap_px: (row_padding() * scale).round() as i32,
+        icon_px: (f32::from(icon_size()) * scale).round() as i32,
+        text: colorref(p.text),
+        grey_text: colorref(p.text_tertiary),
+        back: colorref(p.card_bg),
+    }));
+}
+
+/// How long a lazy submenu may stand at "Loading…" before it is given up as failed (issues
+/// 2115, 2756): a shell handler that never answers must degrade the row, not spin for good.
+const PENDING_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether a pending submenu opened at `since` has waited past [`PENDING_WAIT`] by `now`.
+fn pending_expired(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|t| now.saturating_duration_since(t) > PENDING_WAIT)
+}
+
 /// The menu's width: narrower with compact menus, whose text is smaller. Like the rows it follows Settings › Appearance › "Text size".
 fn menu_w() -> f32 {
     sized(if crate::settings::compact_menus() { 280. } else { 300. })
@@ -291,6 +573,8 @@ pub struct MenuView {
     /// Keyboard highlight: (level, index).
     hl: Option<(usize, usize)>,
     pending: std::collections::HashMap<&'static str, Pending>,
+    /// When each pending submenu was first opened while still loading (for [`PENDING_WAIT`]).
+    pending_since: std::collections::HashMap<&'static str, Instant>,
     /// Rows held back until their lazy items arrive (`hold_back`): added at the end, after a line, only when something came.
     held: std::collections::HashMap<&'static str, Item>,
     hover_gen: u64,
@@ -313,6 +597,8 @@ pub struct MenuView {
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
     scrolls: RefCell<Vec<ScrollHandle>>,
+    /// The popup's windows are not opened until the lazy items `key` arrive, or [`WAIT_AT_MOST`] has passed ([`show_context_waiting`]).
+    waiting: Option<&'static str>,
 }
 
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
@@ -366,6 +652,14 @@ pub fn show(menu: Menu, pos: Point<Pixels>, window: &mut Window, cx: &mut App) -
     show_ex(menu, pos, None, false, false, None, 0., window, cx)
 }
 
+/// Whether a file list's context menu opened from `window` has the liquid look ([`show_context`]: the menu's material, the window's
+/// glass, the Explorer look).
+fn context_liquid(window: &Window, cx: &App) -> bool {
+    let s = cx.global::<crate::settings::Settings>();
+    let auto_liquid = crate::glass::liquid(crate::look::window::hwnd_of(window));
+    s.menu_material.resolve(auto_liquid, s.windows_file_explorer_theme, crate::settings::materials_available(), crate::settings::glass_available()).0
+}
+
 /// Opens a file-list context menu with Explorer-style icons when its theme is enabled.
 pub fn show_context(menu: Menu, pos: Point<Pixels>, window: &mut Window, cx: &mut App) -> Entity<MenuView> {
     let explorer_context = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
@@ -377,6 +671,35 @@ pub fn show_context(menu: Menu, pos: Point<Pixels>, window: &mut Window, cx: &mu
 pub fn show_context_holding(menu: Menu, pos: Point<Pixels>, hold: &'static str, window: &mut Window, cx: &mut App) -> Entity<MenuView> {
     let explorer_context = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
     show_ex(menu, pos, None, explorer_context, false, Some(hold), 0., window, cx)
+}
+
+thread_local! {
+    /// Set by [`show_context_waiting`] for the menu `show_ex` opens next.
+    static WAIT_NEXT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// How long [`show_context_waiting`] keeps the menu's windows back at most.
+const WAIT_AT_MOST: Duration = Duration::from_millis(500);
+
+/// [`show_context`] whose windows open only once the lazy items `key` have come (or after [`WAIT_AT_MOST`]): with the shell's
+/// commands listed in the menu itself, the menu opened short and then grew as they arrived, with a flicker (issue 1998).
+pub fn show_context_waiting(menu: Menu, pos: Point<Pixels>, key: &'static str, window: &mut Window, cx: &mut App) -> Entity<MenuView> {
+    WAIT_NEXT.with(|w| w.set(Some(key)));
+    let view = show_context(menu, pos, window, cx);
+    WAIT_NEXT.with(|w| w.set(None));
+    if view.read(cx).waiting.is_some() {
+        let weak = view.downgrade();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(WAIT_AT_MOST).await;
+            let _ = weak.update(cx, |m, cx| {
+                if m.waiting.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    view
 }
 
 /// Opens a file-list context menu with the original app icons.
@@ -411,6 +734,7 @@ fn show_ex(
     if host(cx).is_some() {
         close(window, cx);
     }
+    note_scale(window, cx);
     let material = cx.global::<crate::settings::Settings>().menu_material;
     let auto_liquid = auto_liquid.unwrap_or_else(|| crate::glass::liquid(crate::look::window::hwnd_of(window)));
     let (liquid, background) = material.resolve(auto_liquid, explorer_context, crate::settings::materials_available(), crate::settings::glass_available());
@@ -425,6 +749,7 @@ fn show_ex(
         open: Vec::new(),
         hl: None,
         pending: Default::default(),
+        pending_since: Default::default(),
         held: Default::default(),
         hover_gen: 0,
         focus: cx.focus_handle(),
@@ -437,6 +762,7 @@ fn show_ex(
         min_w,
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
+        waiting: WAIT_NEXT.with(|w| w.take()).filter(|_| !in_window_menus()),
     });
     if let Some(key) = hold {
         view.update(cx, |m, _| m.hold_back(key));
@@ -765,6 +1091,10 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
 /// Opens / rebuilds / closes level windows to match the menu state. False if the root popup
 /// could not be created.
 fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
+    // (kept back until its lazy items come: nothing to open yet, and nothing has failed)
+    if view.read(cx).waiting.is_some() {
+        return view.read(cx).popup.is_some();
+    }
     let (wanted, have, dark, liquid, display, background) = {
         let m = view.read(cx);
         let Some(pp) = &m.popup else { return false };
@@ -956,6 +1286,7 @@ impl Render for LevelView {
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .when_some(crate::settings::ui_font_weight(cx), |d, w| d.font_weight(w))
             .text_color(p.text)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.menu.update(cx, |m, cx| m.on_key(ev, window, cx));
@@ -1112,6 +1443,35 @@ fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
     }
 }
 
+/// Inserts `extra` into `root` right before the lazy submenu `key` (or at the end when `key` was held back),
+/// separated cleanly from surrounding rows. Returns `(new_root, inserted_at)`.
+fn insert_before_pending_items(root: &[Item], key: &str, extra: Vec<Item>) -> (Vec<Item>, Option<usize>) {
+    if extra.is_empty() {
+        return (root.to_vec(), None);
+    }
+    let pos = root.iter().position(|it| matches!(it, Item::Sub { items: Sub::Pending { key: k, .. }, .. } if *k == key));
+    let (prefix, suffix) = match pos {
+        Some(ix) => (&root[..ix], &root[ix..]),
+        None => (root, &[][..]),
+    };
+    let mut out = without_stray_separators(prefix.to_vec());
+    if !out.is_empty() {
+        out.push(Item::Separator);
+    }
+    let extra = without_stray_separators(extra);
+    if extra.is_empty() {
+        return (root.to_vec(), None);
+    }
+    let start = out.len();
+    out.extend(extra);
+    let suffix = without_stray_separators(suffix.to_vec());
+    if !suffix.is_empty() {
+        out.push(Item::Separator);
+        out.extend(suffix);
+    }
+    (out, Some(start))
+}
+
 impl MenuView {
     /// Replaces the top-level items (a drop-down whose content arrives late).
     pub fn set_root(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
@@ -1158,6 +1518,29 @@ impl MenuView {
         cx.notify();
     }
 
+    /// Inserts `extra` right before the lazy submenu `key` (or at the end when `key` was held back).
+    pub fn insert_before_pending(&mut self, key: &'static str, mut extra: Vec<Item>, cx: &mut Context<Self>) {
+        if extra.is_empty() {
+            return;
+        }
+        if !cx.global::<crate::settings::Settings>().menu_side_buttons {
+            extra = expand_sides(extra);
+        }
+        let (root, inserted_at) = insert_before_pending_items(&self.root, key, extra);
+        self.root = Rc::new(root);
+        self.root_gen += 1;
+        if !keep_open_before_inlined(&self.open, inserted_at) {
+            self.open.clear();
+        }
+        if let Some((0, hl)) = self.hl
+            && hl >= self.root.len()
+        {
+            self.hl = None;
+        }
+        self.glides.borrow_mut().clear();
+        cx.notify();
+    }
+
     /// Takes the lazy submenu `key` out of the menu for now: it is added at the end (after a line) when its items arrive and are not
     /// empty, and never shown when they are (issue 368: "Show more options" showed for a moment and then went).
     pub fn hold_back(&mut self, key: &'static str) {
@@ -1170,7 +1553,13 @@ impl MenuView {
         }
     }
 
-    pub fn set_pending(&mut self, key: &'static str, p: Pending, cx: &mut Context<Self>) {
+    pub fn set_pending(&mut self, key: &'static str, mut p: Pending, cx: &mut Context<Self>) {
+        self.pending_since.remove(key);
+        if !cx.global::<crate::settings::Settings>().menu_side_buttons
+            && let Pending::Ready(items) = p
+        {
+            p = Pending::Ready(Rc::new(expand_sides((*items).clone())));
+        }
         let empty = matches!(&p, Pending::Ready(v) if v.is_empty());
         // a held-back row whose items came: it joins the menu at the end
         if !empty && matches!(p, Pending::Ready(_)) && let Some(item) = self.held.remove(key) {
@@ -1182,6 +1571,10 @@ impl MenuView {
             self.glides.borrow_mut().clear();
         }
         self.pending.insert(key, p);
+        // the items the menu's windows waited for (`show_context_waiting`): they open now, with them
+        if self.waiting == Some(key) {
+            self.waiting = None;
+        }
         // Nothing came for a submenu that has nothing else to show: its row goes, rather than opening on "No other options"
         // (issue 368: "Show more options" with nothing under it)
         if empty {
@@ -1206,10 +1599,54 @@ impl MenuView {
                 (Some(Pending::Ready(v)), _) if !v.is_empty() => v.clone(),
                 (Some(Pending::Ready(_) | Pending::Failed), Some(f)) | (None, Some(f)) => f.clone(),
                 (Some(Pending::Ready(_)), None) => Rc::new(vec![placeholder(crate::t!("Başka seçenek yok"))]),
-                (None, None) => Rc::new(vec![placeholder(crate::t!("Yükleniyor…"))]),
+                (None, None) => {
+                    // A submenu opened while still loading gets a deadline (issues 2115, 2756):
+                    // past it, the row degrades to the failure text instead of spinning for good.
+                    if pending_expired(self.pending_since.get(key).copied(), Instant::now()) {
+                        Rc::new(vec![placeholder(crate::t!("Seçenekler yüklenemedi"))])
+                    } else {
+                        Rc::new(vec![placeholder(crate::t!("Yükleniyor…"))])
+                    }
+                }
                 (Some(Pending::Failed), None) => Rc::new(vec![placeholder(crate::t!("Seçenekler yüklenemedi"))]),
             }),
             _ => None,
+        }
+    }
+
+    /// Marks a pending submenu `key` as opened at `now` (its loading deadline starts), unless
+    /// it already has a mark or has arrived.
+    fn note_pending_opened(&mut self, key: &'static str) {
+        if !self.pending.contains_key(key) {
+            self.pending_since.entry(key).or_insert_with(Instant::now);
+        }
+    }
+
+    /// Schedules a repaint at the earliest pending deadline (issues 2115, 2756), so a submenu
+    /// that never arrives degrades to the failure row on time instead of only when something
+    /// else repaints.
+    fn wake_at_deadlines(&self, cx: &mut Context<Self>) {
+        let Some(next) = self.pending_since.values().min().copied() else { return };
+        let wait = (PENDING_WAIT.saturating_sub(next.elapsed())).max(Duration::from_millis(50));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn note_open_levels(&mut self) {
+        let levels = self.levels();
+        let mut lvl = 0usize;
+        let mut items = self.root.clone();
+        while let Some(&ix) = self.open.get(lvl) {
+            let Some(item) = items.get(ix).cloned() else { break };
+            if let Item::Sub { items: Sub::Pending { key, .. }, .. } = &item {
+                self.note_pending_opened(key);
+            }
+            let Some(next) = levels.get(lvl + 1).cloned() else { break };
+            items = next;
+            lvl += 1;
         }
     }
 
@@ -1241,6 +1678,8 @@ impl MenuView {
             Item::Sub { .. } => {
                 self.open.truncate(level);
                 self.open.push(ix);
+                self.note_open_levels();
+                self.wake_at_deadlines(cx);
                 self.hl = Some((level + 1, usize::MAX));
                 self.skip_to_selectable(1, cx);
                 cx.notify();
@@ -1272,6 +1711,8 @@ impl MenuView {
                 if is_sub {
                     m.open.push(ix);
                 }
+                m.note_open_levels();
+                m.wake_at_deadlines(cx);
                 cx.notify();
             });
         })
@@ -1476,6 +1917,8 @@ impl MenuView {
     /// `column`: the level reserves the leading tick column (liquid look, some row ticked).
     fn render_row(&self, level: usize, ix: usize, item: &Item, column: bool, side_col: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let highlighted = self.hl == Some((level, ix)) || self.open.get(level) == Some(&ix);
+        // the row the keyboard is on, for a screen reader (issue 2346)
+        let keyed = self.hl == Some((level, ix));
         let m = liquid::metrics(self.liquid);
         match item {
             // (no row shrinks: in a level that scrolls, the list squeezed its rows to fit instead, and a submenu then opened beside
@@ -1487,8 +1930,69 @@ impl MenuView {
                 .items_center()
                 .child(div().h(px(1.)).flex_1().mx(px(m.sep_inset)).bg(p.divider))
                 .into_any_element(),
+            // a row of an extension not painted yet and without text: not shown until its painting comes
+            Item::Action { icon: MenuIcon::Picture(cell), label, .. } if cell.borrow().waiting.is_some() && label.is_empty() => {
+                div().id(("mr", level * 1000 + ix)).h(px(0.)).into_any_element()
+            }
+            // a row a shell extension painted (Bandizip's archive preview, Honeyview's thumbnail): its picture, highlighted and
+            // clicked as any row
+            Item::Action { icon: MenuIcon::Picture(cell), enabled, label, .. } if cell.borrow().waiting.is_none() => {
+                let enabled = *enabled;
+                let pic = cell.borrow().clone();
+                let label = label.clone();
+                // laid out as `row_content` lays a row out (its padding, the leading column when the level has one: for its ticks,
+                // or for the side buttons, but in compact menus), with the start of the painting where the other rows' icons start
+                let lead = (self.liquid && column) || (side_col && !crate::settings::compact_menus());
+                let pad = row_padding();
+                div()
+                    .id(("mr", level * 1000 + ix))
+                    .role(Role::MenuItem)
+                    .when(!label.is_empty(), |d| d.aria_label(label))
+                    .when(keyed, |d| d.aria_active_descendant())
+                    .h(px(item.height(&m)))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(pad))
+                    .gap(px(pad))
+                    .overflow_hidden()
+                    .when(!self.liquid, |d| d.rounded(px(4.)).when(highlighted && enabled, |d| d.bg(p.hover)).when(enabled, |d| d.active(|s| s.bg(p.pressed))))
+                    .on_hover(cx.listener(move |m, on: &bool, _, cx| {
+                        if *on {
+                            m.hover_row(level, ix, false, cx)
+                        }
+                    }))
+                    .when(enabled, |d| d.on_click(cx.listener(move |m, _, window, cx| m.activate(level, ix, window, cx))))
+                    .when(pic.lines.is_empty() && lead, |d| d.child(div().w(px(liquid::TICK_COL)).ml(px(-6.)).flex_shrink_0()))
+                    .when(pic.lines.is_empty(), |d| {
+                        d.child(
+                            gpui_kit::img(pic.image.clone())
+                                .ml(px(-pic.ink_x))
+                                .w(px(pic.w))
+                                .h(px(pic.h))
+                                .flex_shrink_0()
+                                .when(!enabled, |d| d.opacity(0.45)),
+                        )
+                    })
+                    // drawn again in the menu's own way: each line as a row of the menu (its padding, icon column, font, colours)
+                    .when(!pic.lines.is_empty(), |d| {
+                        // (a text alone, centred, stays in the middle of the room; a list starts at the top, as the extension paints it,
+                        // below its share of the frame)
+                        let alone = pic.lines.iter().all(|l| l.centred);
+                        let (top, _) = lines_room(&pic, &m);
+                        d.pl_0().items_start().child(
+                            v_flex()
+                                .w_full()
+                                .h_full()
+                                .map(|d| if alone { d.justify_center() } else { d.pt(px(top)) })
+                                .children(pic.lines.iter().map(|l| drawn_line_row(l, &m, lead, enabled, p))),
+                        )
+                    })
+                    .into_any_element()
+            }
             Item::Action { label, icon, hint, enabled, checked, side, .. } => {
                 let enabled = *enabled;
+                let icon = &text_icon(icon);
                 let side = side_col.then(|| side.as_ref().filter(|_| enabled).map(|s| side_button(level, ix, s, p, cx)));
                 let content = if self.liquid {
                     // the tick is in the leading column and the icon keeps its place after it
@@ -1522,6 +2026,10 @@ impl MenuView {
                 };
                 div()
                     .id(("mr", level * 1000 + ix))
+                    .role(if *checked { Role::MenuItemCheckBox } else { Role::MenuItem })
+                    .aria_label(label.clone())
+                    .when(*checked, |d| d.aria_toggled(Toggled::True))
+                    .when(keyed, |d| d.aria_active_descendant())
                     .h(px(m.row_h))
                     .flex_shrink_0()
                     // (the liquid highlight is the capsule behind the rows, not a fill of the row)
@@ -1540,6 +2048,8 @@ impl MenuView {
                     let run = h.run.clone();
                     h_flex()
                         .id(("mr-half", (level * 1000 + ix) * 2 + k))
+                        .role(Role::MenuItem)
+                        .aria_label(h.label.clone())
                         .flex_1()
                         .min_w_0()
                         .h(px(if m.hl_h > 0.0 { m.hl_h } else { m.row_h - 4.0 }))
@@ -1585,6 +2095,10 @@ impl MenuView {
             }
             Item::Sub { label, icon, hint, .. } => div()
                 .id(("mr", level * 1000 + ix))
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
+                .aria_expanded(self.open.get(level) == Some(&ix))
+                .when(keyed, |d| d.aria_active_descendant())
                 .h(px(m.row_h))
                 .flex_shrink_0()
                 .when(!self.liquid, |d| d.rounded(px(4.)).when(highlighted, |d| d.bg(p.hover)))
@@ -1650,6 +2164,9 @@ fn expand_sides(items: Vec<Item>) -> Vec<Item> {
             }
             Item::Sub { hint, mnemonic, label, icon, items: Sub::Items(inner), click } => {
                 out.push(Item::Sub { hint, mnemonic, label, icon, items: Sub::Items(Rc::new(expand_sides((*inner).clone()))), click })
+            }
+            Item::Sub { hint, mnemonic, label, icon, items: Sub::Pending { key, fallback: Some(inner) }, click } => {
+                out.push(Item::Sub { hint, mnemonic, label, icon, items: Sub::Pending { key, fallback: Some(Rc::new(expand_sides((*inner).clone()))) }, click })
             }
             other => out.push(other),
         }
@@ -1754,6 +2271,8 @@ fn row_content(
             }
         }
         MenuIcon::Dot(c) => div().size(px(sized(10.))).rounded_full().bg(c).into_any_element(),
+        // (a picture row is drawn whole by `render_row`)
+        MenuIcon::Picture(..) => div().into_any_element(),
     };
     // Compact menus: Windows' 12 px text, the label 36 px from the edge. A row's side button stands at its end, before the shortcut,
     // instead of in the leading column, which is then there only for the ticks of a level that has them.
@@ -1778,6 +2297,41 @@ fn row_content(
         .children(hint.map(|h| div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(h)))
         .when(sub, |d| d.child(Icon::new(L::ChevronRight).size(px(sized(12.))).text_color(p.text_secondary)))
         .into_any_element()
+}
+
+/// A line of an extension's row ([`DrawnLine`]) laid out as `row_content` lays out a row: its padding, the tick column when the
+/// level has one, the icon's column (after the line's indent), the text in the menu's size and colour.
+fn drawn_line_row(l: &DrawnLine, m: &Metrics, lead: bool, enabled: bool, p: &Palette) -> AnyElement {
+    let compact = crate::settings::compact_menus();
+    let pad = row_padding();
+    let color = if enabled { p.text } else { p.text_tertiary };
+    let row = h_flex()
+        .w_full()
+        .h(px(l.height(m)))
+        .flex_shrink_0()
+        .items_center()
+        .px(px(pad))
+        .gap(px(pad))
+        .map(|d| if compact { d.text_size(px(12.)) } else { d.text_sm() })
+        .text_color(color);
+    if l.centred {
+        return row.justify_center().children(l.text.clone()).into_any_element();
+    }
+    // the icon's column, moved in by the line's indent (a margin of its own: an empty box before it would add the row's gap too)
+    let icon_box = div()
+        .w(px(16.))
+        .ml(px(l.indent))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(l.icon.clone().map(|i| gpui_kit::img(i).size(px(16.)).when(!enabled, |d| d.opacity(0.45))));
+    let row = row.when(lead, |d| d.child(div().w(px(liquid::TICK_COL)).ml(px(-6.)).flex_shrink_0())).child(icon_box);
+    match &l.image {
+        // an image (a thumbnail) in the text's column
+        Some((img, w, h)) => row.child(gpui_kit::img(img.clone()).w(px(*w)).h(px(*h)).flex_shrink_0().when(!enabled, |d| d.opacity(0.45))).into_any_element(),
+        None => row.child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().children(l.text.clone())).into_any_element(),
+    }
 }
 
 /// A tooltip in a menu: with compact menus its text is the menu's 12 px, not the tooltips' usual 14. It folds inside the panel: a menu's
@@ -1896,7 +2450,9 @@ impl MenuView {
         let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
-            v_flex().id(("menu-list", lv)).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
+            // (what a screen reader reads: a menu of named items, the highlighted one announced as it moves; issue 2346: NVDA read
+            // nothing of the menus)
+            v_flex().id(("menu-list", lv)).role(Role::Menu).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
         // the leading tick column: only in the liquid look, only when some row of this level is ticked
         let column = liquid::has_tick_column(self.liquid, items.iter().any(|i| matches!(i, Item::Action { checked: true, .. })));
         // the leading side column: when some row of this level has a side button
@@ -1904,7 +2460,12 @@ impl MenuView {
         if self.liquid {
             // one capsule behind the rows (the list's first child), gliding from row to row
             if let Some(top) = self.capsule_top(lv, items, &m) {
-                list = list.child(liquid::highlight_capsule(top, &m, p.dark));
+                // as tall as its row (a shell extension's preview is taller than the others)
+                let row_h = match self.capsule_row(lv, items) {
+                    Capsule::Row(ix) => items.get(ix).map_or(m.row_h, |i| i.height(&m)),
+                    _ => m.row_h,
+                };
+                list = list.child(liquid::highlight_capsule_over(top, row_h, &m, p.dark));
             }
         }
         for (ix, item) in items.iter().enumerate() {
@@ -2146,6 +2707,33 @@ mod tests {
     }
 
     #[test]
+    fn an_extensions_lines_are_centred_in_their_rows_highlight() {
+        use super::lines_frame;
+        let near = |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 0.001 && (b - d).abs() < 0.001;
+        // Bandizip's preview at 100 %, in 24 px rows: seven lines and a frame of 7 px (2 above, 5 below as it paints it), made 8:
+        // 4 above and 4 below
+        assert!(near(lines_frame(175., 7. * 24., 24., 0., 1.), (4., 176.)));
+        // the same room with an archive of two files (three lines, the rest of the room left empty, at the bottom), or "Opening…"
+        // alone: the same gap above and the same height, so the row keeps its height while the archive is read
+        assert!(near(lines_frame(175., 3. * 24., 24., 0., 1.), (4., 176.)));
+        assert!(near(lines_frame(175., 24., 24., 0., 1.), (4., 176.)));
+        // an even frame is split as it is; at 150 % the frame is in device pixels (36 px rows, 259 px measured: 7 px)
+        assert!(near(lines_frame(230., 7. * 32., 32., 0., 1.), (3., 230.)));
+        assert!(near(lines_frame(259. / 1.5, 7. * 24., 24., 0., 1.5), (4. / 1.5, 260. / 1.5)));
+        // lines taller than the room: nothing above them, and room for them
+        assert!(near(lines_frame(100., 120., 24., 0., 1.), (0., 120.)));
+        // the liquid look, 34 px rows and a 29 px capsule (laid out 3 px below the row's top and 2 above its bottom): the 7 px frame
+        // stays 7, the capsule 1 px above and below the lines
+        assert!(near(lines_frame(245., 7. * 34., 34., 5., 1.), (4., 245.)));
+        // compact, 26 px rows and a 22 px capsule (2 and 2): the frame made 8, 2 px between the capsule and the lines
+        assert!(near(lines_frame(189., 7. * 26., 26., 4., 1.), (4., 190.)));
+        // at 150 % (51 px rows, a capsule 4 px below the top and 4 above the bottom): the frame made 8, the capsule round the lines
+        assert!(near(lines_frame(364. / 1.5, 7. * 34., 34., 5., 1.5), (4. / 1.5, 365. / 1.5)));
+        // no frame at all: the capsule still covers the lines
+        assert!(near(lines_frame(7. * 34., 7. * 34., 34., 5., 1.), (3., 243.)));
+    }
+
+    #[test]
     fn the_liquid_menu_has_34_px_rows_and_6_px_above_and_below() {
         let m = metrics(true);
         assert_eq!(level_height(&rows(5, 2), false, &m), 12.0 + 5.0 * 34.0 + 2.0 * 9.0);
@@ -2267,5 +2855,52 @@ mod tests {
         let m = super::liquid::metrics(false);
         assert_eq!(super::quick_sep_bottom(&m), (m.sep_h - 1.) / 2.);
         assert_eq!(super::quick_h(&m), super::quick_row_h() + 1. + (m.sep_h - 1.) / 2.);
+    }
+
+    #[test]
+    fn inserting_pinned_items_before_more_preserves_trailing_properties_and_avoids_double_separators() {
+        use super::{Item, MenuIcon, Sub, insert_before_pending_items};
+
+        let act = |name: &'static str| Item::action(name, MenuIcon::None, |_, _| {});
+        let more = Item::Sub {
+            hint: None,
+            mnemonic: None,
+            label: "Show more options".into(),
+            icon: MenuIcon::None,
+            items: Sub::Pending { key: "more", fallback: None },
+            click: None,
+        };
+        fn names_of(items: &[Item]) -> Vec<&str> {
+            items
+                .iter()
+                .map(|it| match it {
+                    Item::Action { label, .. } | Item::Sub { label, .. } => label.as_ref(),
+                    Item::Separator => "---",
+                    Item::Pair { .. } => "pair",
+                })
+                .collect()
+        }
+        let root = vec![act("Open"), Item::Separator, more.clone(), act("Properties")];
+        let (out, inserted_at) = insert_before_pending_items(&root, "more", vec![act("Edit with Notepad++")]);
+        assert_eq!(inserted_at, Some(2));
+        assert_eq!(names_of(&out), ["Open", "---", "Edit with Notepad++", "---", "Show more options", "Properties"]);
+
+        // When "more" was held back, pinned items append cleanly after one separator.
+        let held_root = vec![act("Open")];
+        let (held_out, held_at) = insert_before_pending_items(&held_root, "more", vec![act("7-Zip")]);
+        assert_eq!(held_at, Some(2));
+        assert_eq!(names_of(&held_out), ["Open", "---", "7-Zip"]);
+    }
+
+    /// Issues 2115, 2756: a lazy submenu opened while loading degrades after the wait instead of
+    /// standing at "Loading…" for good.
+    #[test]
+    fn a_pending_submenu_expires_after_the_wait() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        assert!(!super::pending_expired(None, t), "never opened: not expired");
+        assert!(!super::pending_expired(Some(t), t), "just opened");
+        assert!(!super::pending_expired(Some(t), t + Duration::from_secs(4)));
+        assert!(super::pending_expired(Some(t), t + super::PENDING_WAIT + Duration::from_millis(1)), "past the wait");
     }
 }

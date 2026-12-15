@@ -104,8 +104,22 @@ pub fn is_helper(title: &str, width: i32, height: i32, minimized: bool) -> bool 
 }
 
 fn cloaked(h: HWND) -> bool {
+    hides_by_cloak(cloak_of(h), unsafe { IsIconic(h) }.as_bool())
+}
+
+fn cloak_of(h: HWND) -> u32 {
     let mut v: u32 = 0;
-    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut u32 as *mut _, 4) }.is_ok() && v != 0
+    if unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut u32 as *mut _, 4) }.is_ok() { v } else { 0 }
+}
+
+/// `DWM_CLOAKED_APP`: the program cloaked the window itself (not the shell, as for another virtual desktop).
+const CLOAKED_BY_APP: u32 = 1;
+
+/// Whether the window's cloak keeps it off the taskbar. A window that is MINIMIZED and cloaked by its own program alone keeps its button:
+/// a browser that brings back its windows after a start or a wake makes them cloaked and minimized, and the one never shown stays cloaked
+/// until it is restored, while Windows' taskbar lists it (issue 1823: Brave had 3 windows, the Dock showed 2).
+pub fn hides_by_cloak(cloak: u32, minimized: bool) -> bool {
+    cloak != 0 && !(minimized && cloak == CLOAKED_BY_APP)
 }
 
 /// Whether the window is top-level: its parent chain ends at the desktop. A program that embeds a browser view into its own window
@@ -429,6 +443,17 @@ pub fn watch(on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<Tas
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_minimized_window_its_program_cloaked_keeps_its_button() {
+        use super::hides_by_cloak;
+        assert!(!hides_by_cloak(0, false));
+        assert!(hides_by_cloak(1, false), "cloaked by its program while open: not shown, as before");
+        assert!(!hides_by_cloak(1, true), "issue 1823: minimized and cloaked by its program: a button");
+        assert!(hides_by_cloak(2, true), "cloaked by the shell (another virtual desktop): no button");
+        assert!(hides_by_cloak(3, true));
+    }
+
     use super::*;
 
     #[test]

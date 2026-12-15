@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -47,12 +47,15 @@ struct Slot {
     /// change journal. Its watcher misses what changed on the other side (a file added on the
     /// web or another PC), so it is walked again now and then, like a share.
     cloud: bool,
-    /// A re-walk of a network root is running on a thread of its own.
     rescanning: AtomicBool,
     /// The folder of the saved indexes: changes in it are not the root's.
     ignore: PathBuf,
+    /// Serializes `.tmp` / `.rfidx` writes for this slot.
+    save_lock: Mutex<()>,
     /// The recursive watcher on the root (none on a journaled root), and since when the root is let go of ([`release_drive`]).
     hold: Mutex<Hold>,
+    /// Entries listed so far by the running build (0 when none is running).
+    progress: Arc<AtomicUsize>,
 }
 
 #[derive(Default)]
@@ -181,6 +184,7 @@ fn wait_until_idle(root: &Path, cancel: &AtomicBool) -> bool {
 struct Service {
     slots: Vec<Arc<Slot>>,
     cancel: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 static SERVICE: OnceLock<Mutex<Option<Service>>> = OnceLock::new();
@@ -218,7 +222,9 @@ pub fn start(roots: Vec<PathBuf>, dir: PathBuf) {
             cloud,
             rescanning: AtomicBool::new(false),
             ignore: dir.clone(),
+            save_lock: Mutex::new(()),
             hold: Mutex::new(Hold::default()),
+            progress: Arc::new(AtomicUsize::new(0)),
         });
         // NTFS: the change journal says which folders changed, once a second (cheaper than a
         // watcher on a whole drive, which a build floods with events, and it can't overflow)
@@ -231,11 +237,14 @@ pub fn start(roots: Vec<PathBuf>, dir: PathBuf) {
         slot.hold.lock().watcher = watch(&slot);
         slots.push(slot);
     }
+    let mut threads = Vec::with_capacity(slots.len());
     for slot in &slots {
         let (slot, cancel) = (slot.clone(), cancel.clone());
-        let _ = std::thread::Builder::new().name("rf-indexer".into()).spawn(move || run(slot, cancel));
+        if let Ok(h) = std::thread::Builder::new().name("rf-indexer".into()).spawn(move || run(slot, cancel)) {
+            threads.push(h);
+        }
     }
-    *service().lock() = Some(Service { slots, cancel });
+    *service().lock() = Some(Service { slots, cancel, threads });
 }
 
 /// Stops indexing (the indexes are dropped; saved files stay).
@@ -246,13 +255,19 @@ pub fn stop() {
             // (the watcher's callback only holds the slot weakly, but the slot holds the watcher: let it go here)
             let watcher = slot.hold.lock().watcher.take();
             drop(watcher);
+        }
+        for h in s.threads {
+            let _ = h.join();
+        }
+        for slot in &s.slots {
             save(slot);
         }
     }
 }
 
 fn save(slot: &Slot) {
-    if !slot.changed_since_save.swap(false, Ordering::Relaxed) {
+    let _save_guard = slot.save_lock.lock();
+    if !slot.changed_since_save.load(Ordering::Relaxed) {
         // unchanged: only the journal position moves on (16 bytes, not the whole file); a file
         // that doesn't match the index is written whole below
         match slot.index.read().as_ref().map(|ix| ix.save_position(&slot.file)) {
@@ -271,8 +286,9 @@ fn save(slot: &Slot) {
     }
     // writing the file only reads it: searches go on meanwhile
     if let Some(ix) = slot.index.read().as_ref() {
-        if let Err(e) = ix.save(&slot.file) {
-            log::info!("indexer: saving {}: {e}", slot.file.display());
+        match ix.save(&slot.file) {
+            Ok(()) => slot.changed_since_save.store(false, Ordering::Relaxed),
+            Err(e) => log::info!("indexer: saving {}: {e}", slot.file.display()),
         }
     }
 }
@@ -314,7 +330,9 @@ fn run(slot: Arc<Slot>, cancel: Arc<AtomicBool>) {
     if (loaded || slot.spinning) && !wait_until_idle(&slot.root, &cancel) {
         return;
     }
-    let fresh = Index::build(&slot.root, &cancel);
+    slot.progress.store(0, Ordering::Relaxed);
+    let fresh = Index::build_counting(&slot.root, &cancel, &slot.progress);
+    slot.progress.store(0, Ordering::Relaxed);
     if cancel.load(Ordering::Relaxed) {
         return;
     }
@@ -404,7 +422,9 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
             last_rescan = Instant::now();
             let (s2, c2) = (slot.clone(), cancel.clone());
             let _ = std::thread::Builder::new().name("rf-indexer".into()).spawn(move || {
-                let fresh = Index::build(&s2.root, &c2);
+                s2.progress.store(0, Ordering::Relaxed);
+                let fresh = Index::build_counting(&s2.root, &c2, &s2.progress);
+                s2.progress.store(0, Ordering::Relaxed);
                 if !c2.load(Ordering::Relaxed) && !fresh.is_empty() {
                     log::info!("indexer: {} re-walked, {} entries", s2.root.display(), fresh.live());
                     *s2.index.write() = Some(fresh);
@@ -561,6 +581,17 @@ fn looks_like_cloud(d: &crate::drives::Drive) -> bool {
     d.kind == crate::drives::DriveKind::Fixed && !d.external && !d.fs.is_empty() && !matches!(d.fs.to_ascii_uppercase().as_str(), "NTFS" | "REFS")
 }
 
+/// Entries listed so far by each running build (a root absent when its build is over): the
+/// settings' status line shows "indexing… (N entries)" instead of a bare "indexing…".
+pub fn entries_so_far() -> Vec<(PathBuf, usize)> {
+    let g = service().lock();
+    let Some(s) = g.as_ref() else { return Vec::new() };
+    s.slots
+        .iter()
+        .map(|slot| (slot.root.clone(), slot.progress.load(Ordering::Relaxed)))
+        .collect()
+}
+
 pub fn running() -> bool {
     service().lock().is_some()
 }
@@ -587,7 +618,9 @@ fn follow_journal(slot: &Slot, cancel: &AtomicBool) {
                 if !wait_until_idle(&slot.root, cancel) {
                     return;
                 }
-                let fresh = Index::build(&slot.root, cancel);
+                slot.progress.store(0, Ordering::Relaxed);
+                let fresh = Index::build_counting(&slot.root, cancel, &slot.progress);
+                slot.progress.store(0, Ordering::Relaxed);
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -624,7 +657,9 @@ mod tests {
             cloud: false,
             rescanning: AtomicBool::new(false),
             ignore: dir.to_path_buf(),
+            save_lock: Mutex::new(()),
             hold: Mutex::new(Hold::default()),
+            progress: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -728,7 +763,9 @@ mod tests {
             cloud: false,
             rescanning: AtomicBool::new(false),
             ignore: dir.clone(),
+            save_lock: Mutex::new(()),
             hold: Mutex::new(Hold::default()),
+            progress: Arc::new(AtomicUsize::new(0)),
         });
         let cancel = Arc::new(AtomicBool::new(false));
         {
