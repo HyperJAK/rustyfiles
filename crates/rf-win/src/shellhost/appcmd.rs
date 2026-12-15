@@ -451,9 +451,12 @@ mod tests {
         let mut out = Fake { level: Some(Level { volume: 0.5, muted: false, steps: 51 }), ..Default::default() };
         assert_eq!(act(11, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Media(MediaAction::Next));
         assert_eq!(act(10, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Volume(VolumeAction::Up));
-        assert_eq!(act(7, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Nothing);
+        // (7, the browser's home key, starts a program since issue 1705: the browser's back key, 1, is still left alone)
+        assert_eq!(act(1, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Nothing);
+        assert_eq!(act(7, Shell::Nobody, &mut ex, Instant::now(), &mut out), Do::Launch(7));
         assert_eq!(out.media, [MediaAction::Next]);
         assert_eq!(out.volumes.len(), 1);
+        assert_eq!(out.launches, [7]);
     }
 
     #[test]
