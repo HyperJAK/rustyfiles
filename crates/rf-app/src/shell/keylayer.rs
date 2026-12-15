@@ -114,6 +114,8 @@ pub trait Actions {
     fn open_task_view(&mut self) -> bool;
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
+    /// External screenshot hotkey passed through to Windows: pulse HyperGlass capture reveal.
+    fn pulse_external_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
     fn show_input_panel(&mut self, view: View);
     /// Win+Space: the window in front switches to the next keyboard layout.
@@ -269,6 +271,11 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("switcher: closed (the keyboard layer lost track of the chord)");
             }
         }
+        Posted::ExternalSnip => {
+            if !log_only {
+                a.pulse_external_snip();
+            }
+        }
     }
 }
 
@@ -376,6 +383,10 @@ impl Actions for GpuiActions<'_> {
 
     fn start_snip(&mut self) {
         crate::snip::start(self.cx);
+    }
+
+    fn pulse_external_snip(&mut self) {
+        rf_win::glass::pulse_external_reveal();
     }
 
     fn show_input_panel(&mut self, view: View) {
@@ -749,6 +760,7 @@ mod tests {
         fn start_snip(&mut self) {
             self.snips += 1;
         }
+        fn pulse_external_snip(&mut self) {}
         fn show_input_panel(&mut self, view: View) {
             self.input_panels.push(view);
         }

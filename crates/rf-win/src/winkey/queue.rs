@@ -22,6 +22,8 @@ pub enum Posted {
     Lost,
     /// A chord of ours (Win+E, Win+D, Win+R, Win+I, Win+Shift+S) was pressed and its key was taken.
     WinCombo(Combo),
+    /// An external screenshot hotkey (`Win+Shift+S` beside Explorer or `PrintScreen`) passed through untouched: pulse glass reveal.
+    ExternalSnip,
 }
 
 const CODE_START: u32 = 1;
@@ -47,6 +49,8 @@ const CODE_COMBO_SEARCH: u32 = 21;
 const CODE_COMBO_APP_TEN: u32 = 22;
 // (Win+Tab with no Explorer, issue 2731)
 const CODE_COMBO_TASK_VIEW: u32 = 23;
+/// External screenshot hotkey passed through untouched (`Win+Shift+S` beside Explorer or `PrintScreen`).
+const CODE_EXTERNAL_SNIP: u32 = 24;
 
 fn effect_code(e: Effect) -> u32 {
     match e {
@@ -96,6 +100,7 @@ impl Posted {
             Posted::WinCombo(Combo::SystemMenu) => CODE_COMBO_SYSTEM_MENU,
             Posted::WinCombo(Combo::Search) => CODE_COMBO_SEARCH,
             Posted::WinCombo(Combo::TaskView) => CODE_COMBO_TASK_VIEW,
+            Posted::ExternalSnip => CODE_EXTERNAL_SNIP,
             Posted::Chord { effect, seq } => (u32::from(seq) << 16) | (CODE_CHORD + effect_code(effect)),
         }
     }
@@ -116,6 +121,7 @@ impl Posted {
             CODE_COMBO_SEARCH => Some(Posted::WinCombo(Combo::Search)),
             CODE_COMBO_APP_TEN => Some(Posted::WinCombo(Combo::App(9))),
             CODE_COMBO_TASK_VIEW => Some(Posted::WinCombo(Combo::TaskView)),
+            CODE_EXTERNAL_SNIP => Some(Posted::ExternalSnip),
             c @ CODE_COMBO_APP..=14 => Some(Posted::WinCombo(Combo::App((c - CODE_COMBO_APP) as u8))),
             c if c >= CODE_CHORD => effect_of(c - CODE_CHORD).map(|effect| Posted::Chord { effect, seq: (v >> 16) as u16 }),
             _ => None,
