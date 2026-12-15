@@ -1918,6 +1918,11 @@ pub fn delete(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool) {
     delete_ex(cx, paths, permanent, true)
 }
 
+/// The title of a permanent delete's card ("Kalıcı olarak siliniyor: photo1.jpg ve 4 öğe daha"): also the Recycle Bin's own delete.
+pub(crate) fn deleting_title(paths: &[std::path::PathBuf]) -> String {
+    format!("{} {}", t!("Kalıcı olarak siliniyor:"), named(paths))
+}
+
 /// What an operation works on, by name: the one item's name, or the first item's name and how many more ("photo1.jpg + 4 more").
 /// The cards said "1 item" or "5 items", which did not tell one running operation from another, nor what had just been deleted
 /// (issue 296). A long name is cut in its middle, so that its beginning and its extension stay.

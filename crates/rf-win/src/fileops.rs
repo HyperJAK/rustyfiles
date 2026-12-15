@@ -669,7 +669,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
 }
 
 /// Performs the operation with the progress sink attached. Ok(true) when everything completed, Ok(false) when the user cancelled part of it.
-fn perform_tracked(op: &IFileOperation, tracker: Arc<Tracker>, life: Arc<Life>) -> anyhow::Result<bool> {
+pub(crate) fn perform_tracked(op: &IFileOperation, tracker: Arc<Tracker>, life: Arc<Life>) -> anyhow::Result<bool> {
     let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), life }.into();
     let cookie = unsafe { op.Advise(&sink)? };
     let r = (|| -> anyhow::Result<bool> {

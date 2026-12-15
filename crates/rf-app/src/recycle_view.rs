@@ -570,10 +570,47 @@ impl RecycleView {
                     return;
                 }
                 v.status = None;
-                // (asked already: no Windows dialog, no progress window; `run` is off the interface thread)
-                v.run(cx, || rf_win::recycle::empty(false));
+                v.empty_now(cx);
             });
         });
+    }
+
+    /// Empties the bin, asked already: no Windows dialog and no Windows progress window. It runs as an operation of the Status
+    /// Center, so the app's own card shows that the bin is being emptied (and how many items are gone, where the bin's own files are
+    /// deleted first), as the Recycle Bin's delete does (see [`Self::delete_now`]).
+    fn empty_now(&mut self, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let failed = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let out = failed.clone();
+        let id = crate::status_center::start_with_id(
+            cx,
+            t!("Geri Dönüşüm Kutusu boşaltılıyor").to_string(),
+            move |tracker| {
+                let r = rf_win::recycle::empty_tracked(tracker);
+                if let Err(e) = &r {
+                    *out.lock().unwrap() = Some(e.to_string());
+                }
+                r
+            },
+            Some(Box::new(move |_, cx| {
+                let failed = failed.lock().unwrap().take();
+                let _ = me.update(cx, |v, cx| {
+                    if let Some(e) = failed {
+                        log::warn!("recycle: {e}");
+                        v.status = Some((e, true));
+                    }
+                    v.activity.busy = false;
+                    v.reload(cx);
+                });
+            })),
+        );
+        if id == 0 {
+            // (`run` is off the interface thread)
+            self.run(cx, || rf_win::recycle::empty(false));
+            return;
+        }
+        self.activity.busy = true;
+        cx.notify();
     }
 
     /// Delete, Shift+Delete and Ctrl+D reach the page also while the search box has the keyboard (the box does not take the
@@ -599,6 +636,7 @@ impl RecycleView {
         let facts = rf_core::recycle_bin::delete_facts(rows.iter().map(|&i| (self.items[i].is_dir, self.items[i].size)));
         let name = (rows.len() == 1).then(|| self.items[rows[0]].name.clone());
         let keys: Vec<String> = rows.iter().map(|&i| self.items[i].parsing_path.clone()).collect();
+        let names: Vec<String> = rows.iter().map(|&i| self.items[i].name.clone()).collect();
         let reading = self.load_gen;
         let query = self.query(cx);
         let me = cx.entity().downgrade();
@@ -614,7 +652,7 @@ impl RecycleView {
                         if v.activity.busy || v.load_gen != reading || v.query(cx) != query {
                             return Err(t!("Liste değişti. Öğeleri yeniden seçin.").to_string());
                         }
-                        v.delete_now(keys.clone(), cx);
+                        v.delete_now(keys.clone(), names.clone(), cx);
                         Ok(())
                     }).unwrap_or(Ok(()))
                 }),
@@ -627,23 +665,65 @@ impl RecycleView {
 
     /// The deletion itself, off the UI thread; the list is read again and the status line says what happened (counted from the
     /// bin's listing before and after, not from the shell's answer alone).
-    fn delete_now(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+    ///
+    /// It runs as an operation of the Status Center, so its progress shows on the app's own card (how many items are gone, the
+    /// item being deleted, Pause and Cancel), as every other delete's does. WHY: a delete from the bin showed nothing while it
+    /// ran, however many items it had: Windows' engine is told to be silent here (issue 870: its own window came up empty and
+    /// frozen), and nothing else showed its progress, so a long delete looked as if nothing was happening.
+    fn delete_now(&mut self, keys: Vec<String>, names: Vec<String>, cx: &mut Context<Self>) {
         self.activity.busy = true;
         self.status = None;
-        let work = cx.background_spawn(async move { rf_core::recycle_bin::delete_through(&rf_win::recycle::ShellBin::new(&keys), &keys) });
-        cx.spawn(async move |this, cx| {
-            let report = work.await;
-            if report.error.is_some() || report.collateral > 0 {
-                log::warn!("recycle delete: requested {}, deleted {}, left {}, collateral {}, error {:?}", report.requested, report.deleted, report.left, report.collateral, report.error);
-            }
-            let _ = this.update(cx, |v, cx| {
-                v.activity.busy = false;
-                v.status = Some(recycle_text::delete_status(&report));
-                v.reload(cx);
-            });
-        })
-        .detach();
+        let report = std::sync::Arc::new(std::sync::Mutex::new(None::<rf_core::recycle_bin::DeleteReport>));
+        let (out, asked) = (report.clone(), keys.clone());
+        let me = cx.entity().downgrade();
+        let title = crate::status_center::deleting_title(&names.iter().map(std::path::PathBuf::from).collect::<Vec<_>>());
+        let id = crate::status_center::start_with_id(
+            cx,
+            title,
+            move |tracker| {
+                let cancel = tracker.cancel.clone();
+                let r = rf_core::recycle_bin::delete_through(&rf_win::recycle::ShellBin::new(&asked).with_tracker(tracker), &asked);
+                let failed = r.error.clone();
+                *out.lock().unwrap() = Some(r);
+                match failed {
+                    _ if cancel.load(std::sync::atomic::Ordering::Relaxed) => Ok(false),
+                    Some(e) => Err(anyhow::anyhow!(e)),
+                    None => Ok(true),
+                }
+            },
+            Some(Box::new(move |_, cx| {
+                let report = report.lock().unwrap().take();
+                let _ = me.update(cx, |v, cx| {
+                    v.activity.busy = false;
+                    if let Some(report) = report {
+                        Self::log_delete(&report);
+                        v.status = Some(recycle_text::delete_status(&report));
+                    }
+                    v.reload(cx);
+                });
+            })),
+        );
+        if id == 0 {
+            // no Status Center (a window of its own without the app's operations): as before, with the status line alone
+            let work = cx.background_spawn(async move { rf_core::recycle_bin::delete_through(&rf_win::recycle::ShellBin::new(&keys), &keys) });
+            cx.spawn(async move |this, cx| {
+                let report = work.await;
+                Self::log_delete(&report);
+                let _ = this.update(cx, |v, cx| {
+                    v.activity.busy = false;
+                    v.status = Some(recycle_text::delete_status(&report));
+                    v.reload(cx);
+                });
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    fn log_delete(report: &rf_core::recycle_bin::DeleteReport) {
+        if report.error.is_some() || report.collateral > 0 {
+            log::warn!("recycle delete: requested {}, deleted {}, left {}, collateral {}, error {:?}", report.requested, report.deleted, report.left, report.collateral, report.error);
+        }
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
