@@ -717,7 +717,7 @@ pub fn set_member_copy(f: Option<fn(&Path) -> Option<PathBuf>>) {
     *MEMBER_COPY.write().unwrap_or_else(|e| e.into_inner()) = f;
 }
 
-fn make_or_read(req: &Request) -> Option<Bgra> {
+fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
     // (issue 2529: a picture inside an archive has no file of its own; the copy the app extracts is pictured in its place)
     if matches!(req.kind, Kind::Thumbnail | Kind::ThumbnailOnly)
         && let Some(f) = *MEMBER_COPY.read().unwrap_or_else(|e| e.into_inner())
@@ -728,7 +728,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
         r.fit = req.fit;
         return make_or_read(&r);
     }
-    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
     // (Windows keeps these itself: no second copy in our files, and none made by our readers served in their place, issue 2725)
     if matches!(req.kind, Kind::Thumbnail | Kind::ThumbnailOnly) && (shell_first(&req.path) || cloud_only(&req.path)) {
         return make();
@@ -755,7 +755,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
                 }
             }
         }
-        return Some(b);
+        return Some(Arc::new(b));
     }
     let started = std::time::Instant::now();
     let made = make();
@@ -763,7 +763,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
     if let Some(b) = &made
         && (started.elapsed() >= crate::thumb_disk::MIN_COST || kind == 4)
     {
-        crate::thumb_disk::put_safe(&store, &key, b);
+        crate::thumb_disk::put_later(store, key, b.clone());
     }
     made
 }
@@ -957,7 +957,7 @@ impl ThumbPool {
                             }
                             BURST_TILE.with(|c| c.set(!foreground && want));
                             let started = std::time::Instant::now();
-                            let image = make_or_read(&req).map(Arc::new);
+                            let image = make_or_read(&req);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                         // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)

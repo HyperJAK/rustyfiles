@@ -3617,5 +3617,8 @@ pub const EN: &[(&str, &str)] = &[
     // issue 2784
     ("Yalnızca ada ve simgeye tıklayınca seç", "Select only by clicking the name or the icon"),
     ("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.", "In the Details view. The rest of a row counts as empty space: a double click there goes up, and a selection box selects only the items whose name or icon it touches."),
+    // Add-on cards: a check and a settings button of their own
+    ("Güncel", "Up to date"),
+    ("HyperTask ayarları", "HyperTask settings"),
 ];
 
