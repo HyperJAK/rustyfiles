@@ -104,7 +104,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowDisplayAffinity, GetWindowThreadProcessId, IsWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 
-pub use reveal::{RevealGuard, reveal_for_capture};
+pub use reveal::{RevealGuard, pulse_external_reveal, reveal_for_capture};
 
 /// What a window's glass is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,6 +361,7 @@ pub(crate) enum Cmd {
     SetLens { hwnd: isize, slot: u8, lens: Option<LensSpec>, animate: bool },
     /// The process-wide look changed (`set_look`): every window draws again.
     LookChanged,
+    Shown { hwnd: isize },
     /// A window's glass may (or may not) freeze while the window is not in front, see [`set_freezable`].
     Freezable { hwnd: isize, on: bool },
     /// Something that decides what a window is owed changed (the setting [`set_freeze_when_behind`], the foreground window, the pointer
@@ -373,6 +374,8 @@ pub(crate) enum Cmd {
     RevealStart,
     /// Cross-process snip reveal ended: restore `WDA_EXCLUDEFROMCAPTURE`, flush DWM, and resume capture.
     RevealEnd,
+    /// Immediate pre-capture pulse for an external screenshot hotkey (`Win+Shift+S` beside Explorer or `PrintScreen`).
+    ExternalRevealPulse,
 }
 
 impl Cmd {
@@ -387,11 +390,13 @@ impl Cmd {
             Cmd::ExtrasChanged => "extras",
             Cmd::SetLens { .. } => "set_lens",
             Cmd::LookChanged => "look",
+            Cmd::Shown { .. } => "shown",
             Cmd::Freezable { .. } => "freezable",
             Cmd::CareChanged => "care",
             Cmd::ScanNow => "scan",
             Cmd::RevealStart => "reveal_start",
             Cmd::RevealEnd => "reveal_end",
+            Cmd::ExternalRevealPulse => "external_reveal_pulse",
         }
     }
 }
@@ -415,9 +420,15 @@ static LENSES_SENT: Mutex<BTreeMap<(isize, u8), LensSpec>> = Mutex::new(BTreeMap
 static LOOK: Mutex<LookParams> = Mutex::new(LookParams::DEFAULT);
 /// True while `CaptureMode::Affinity` has temporarily lifted `WDA_EXCLUDEFROMCAPTURE` for Rustyfiles's own snip capture.
 static REVEALING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// True while `CaptureMode::Affinity` has temporarily lifted `WDA_EXCLUDEFROMCAPTURE` for an external screenshot tool.
+static EXTERNAL_REVEALED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn is_revealing() -> bool {
-    REVEALING.load(Ordering::Acquire)
+    REVEALING.load(Ordering::Acquire) || EXTERNAL_REVEALED.load(Ordering::Acquire)
+}
+
+pub(crate) fn set_external_revealed(on: bool) {
+    EXTERNAL_REVEALED.store(on, Ordering::Release);
 }
 
 pub(crate) fn set_revealing(on: bool) {
@@ -551,6 +562,18 @@ fn lift_extras_if_idle() {
 
 fn hwnd_of(h: isize) -> HWND {
     HWND(h as *mut _)
+}
+
+pub(crate) fn is_active(hwnd: isize) -> bool {
+    matches!(state(hwnd), GlassState::Starting | GlassState::Running)
+}
+
+pub(crate) fn reapply_affinity(hwnd: isize) -> windows::core::Result<()> {
+    let mut a = 0u32;
+    if unsafe { GetWindowDisplayAffinity(hwnd_of(hwnd), &mut a) }.is_ok() && a == WDA_EXCLUDEFROMCAPTURE.0 {
+        let _ = set_affinity(hwnd, false);
+    }
+    set_affinity(hwnd, true)
 }
 
 fn set_affinity(hwnd: isize, exclude: bool) -> windows::core::Result<()> {
@@ -804,6 +827,11 @@ pub fn set_look(params: LookParams) {
     }
     // without a running engine nothing is drawn; the thread that starts later reads the value itself
     send_if_running(Cmd::LookChanged);
+}
+
+/// Ask for a fresh frame after showing a previously hidden glass window.
+pub fn shown(hwnd: isize) {
+    send_if_running(Cmd::Shown { hwnd });
 }
 
 /// The look set by [`set_look`] (the default until then).

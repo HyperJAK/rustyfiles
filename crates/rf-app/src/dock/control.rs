@@ -148,7 +148,8 @@ pub struct Keys {
     pub status: [Vec<String>; 2],
     /// The side islands are as tall as the middle one: the running dock lays its islands out again.
     pub side_tall: bool,
-    /// The New Year's decorations (snow on the islands): the islands are drawn again.
+    /// The New Year's decorations on the Dock (snow on the islands; `seasonal::dock_decorated`, so that keeping them off the Dock alone
+    /// redraws it too): the islands are drawn again.
     pub seasonal: bool,
     pub side_same: bool,
     pub side_size: u8,
@@ -221,6 +222,7 @@ pub struct Keys {
     pub cursor_blur: (bool, u8, u8, u8, bool, bool),
     /// The shadow under the icons: read when the islands are drawn.
     pub icon_shadow: bool,
+    pub minimize_anim: crate::settings::DockMinimizeAnim,
 }
 
 impl Keys {
@@ -240,7 +242,7 @@ impl Keys {
             own_notifications: s.dock_own_notifications,
             status: [s.dock_status_order.clone(), s.dock_status_hidden.clone()],
             side_tall: s.dock_side_tall,
-            seasonal: s.seasonal_decor,
+            seasonal: crate::seasonal::dock_decorated(s),
             side_same: s.dock_side_same,
             side_size: s.dock_side_size,
             side_elements: s.dock_side_elements,
@@ -277,6 +279,7 @@ impl Keys {
             desktop_live_wallpaper: s.desktop_live_wallpaper,
             cursor_blur: (s.cursor_blur, s.cursor_blur_opacity, s.cursor_blur_length, s.cursor_blur_speed, s.cursor_blur_hide, s.cursor_shake),
             icon_shadow: s.dock_icon_shadow,
+            minimize_anim: s.dock_minimize_animation,
         }
     }
 }
@@ -621,7 +624,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, side_elements: Default::default(), tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, side_elements: Default::default(), tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, minimize_anim: crate::settings::DockMinimizeAnim::Off, keep_thin_on_hover: false }
     }
 
     #[test]
@@ -648,6 +651,7 @@ mod tests {
             Settings { hg_refraction: 100, ..base.clone() },
             Settings { hg_saturation: 0, ..base.clone() },
             Settings { dock_magnify: crate::settings::DockMagnify::Off, ..base.clone() },
+            Settings { dock_minimize_animation: crate::settings::DockMinimizeAnim::Genie, ..base.clone() },
             Settings { animations: crate::settings::AnimPref::Off, ..base.clone() },
             Settings { dock_own_start: false, ..base.clone() },
             Settings { dock_own_control_centre: false, ..base.clone() },

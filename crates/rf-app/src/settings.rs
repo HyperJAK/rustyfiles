@@ -107,6 +107,29 @@ impl CopyVerify {
     }
 }
 
+/// The format a picture from the clipboard is written in when it is pasted as a file (issue 2795).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteImageFormat {
+    /// Lossless, how it always was.
+    #[default]
+    Png,
+    /// Smaller file, no transparency (the picture is laid on black).
+    Jpeg,
+    /// Smaller file, transparency kept (lossless WebP).
+    Webp,
+}
+
+impl PasteImageFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            PasteImageFormat::Png => ".png",
+            PasteImageFormat::Jpeg => ".jpg",
+            PasteImageFormat::Webp => ".webp",
+        }
+    }
+}
+
 /// Where the progress of a running copy, move or delete is shown besides the Status Center
 /// (whose button always has a progress ring).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -270,11 +293,35 @@ impl FolderAnimPref {
 pub enum DockMagnify {
     /// They stay as they are.
     Off,
+    /// They stay as they are, and the one under the pointer stands on a rounded plate, as on Windows' taskbar.
+    Highlight,
     /// The icon under the pointer grows to 1.25 times.
     Subtle,
     /// To 1.55 times, like the Mac's dock.
     #[default]
     Full,
+}
+
+/// macOS-style animation when minimizing and restoring windows to the Dock (off / genie / scale). Off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockMinimizeAnim {
+    #[default]
+    Off,
+    /// Curved S-funnel warp into the window's Dock icon (macOS Genie Effect).
+    Genie,
+    /// Uniform rectangular shrink into the window's Dock icon (macOS Scale Effect).
+    Scale,
+}
+
+impl DockMinimizeAnim {
+    pub fn to_win(self) -> rf_win::dock::min_anim::Style {
+        match self {
+            DockMinimizeAnim::Off => rf_win::dock::min_anim::Style::Off,
+            DockMinimizeAnim::Genie => rf_win::dock::min_anim::Style::Genie,
+            DockMinimizeAnim::Scale => rf_win::dock::min_anim::Style::Scale,
+        }
+    }
 }
 
 /// Backdrop strip behind the Dock in the reserved screen band while a maximised window is on that monitor (or always when `dock_backdrop_always` is on; issue 984).
@@ -315,10 +362,15 @@ impl DockMagnify {
     pub fn strength(self) -> rf_win::dock::magnify::Strength {
         use rf_win::dock::magnify::Strength;
         match self {
-            DockMagnify::Off => Strength::Off,
+            DockMagnify::Off | DockMagnify::Highlight => Strength::Off,
             DockMagnify::Subtle => Strength::Subtle,
             DockMagnify::Full => Strength::Full,
         }
+    }
+
+    /// Whether the icon under the pointer gets a plate instead of growing.
+    pub fn highlights(self) -> bool {
+        self == DockMagnify::Highlight
     }
 }
 
@@ -1566,6 +1618,10 @@ pub struct Settings {
     /// update turned on holds (`seasonal::SEASON`). Off by default (2026-12-13: a look that changes by itself should be asked for):
     /// while a season holds, a notice strip offers it once (`notices`). Settings > General > Seasonal.
     pub seasonal_decor: bool,
+    /// The decorations stay off the Dock (its snow, Start's snowy logo, the frost of its search fields) while the file manager's windows
+    /// and HyperSearch keep theirs. Off by default: the Dock is decorated as before. Issues 2525 and 2667 disliked the snow on the
+    /// taskbar, and turning `seasonal_decor` off took the frost away from the windows too. Settings > General > Seasonal.
+    pub seasonal_decor_no_dock: bool,
     /// No longer read: the first day of the season whose Windows notification was sent ("2026-12-10"). Kept so that files that carry it
     /// load as they are.
     pub seasonal_notice: String,
@@ -1659,6 +1715,9 @@ pub struct Settings {
     /// Ctrl+wheel does nothing of its own: the list scrolls as without Ctrl (issue 2174: Ctrl held for Ctrl+click on a touchpad
     /// zoomed the list while scrolling). Off: Ctrl+wheel zooms or steps the layouts, as `ctrl_wheel_layouts` says.
     pub ctrl_wheel_scrolls: bool,
+    /// A touchpad pinch over the list changes the item size, as Ctrl+wheel does (issue 2858). Off by default: a new input gesture
+    /// its own switch. Explorer does this with a pinch too.
+    pub pinch_zoom: bool,
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
@@ -1744,6 +1803,8 @@ pub struct Settings {
     pub fast_empty_bin: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
+    /// The format a picture from the clipboard is saved in when pasted as a file (issue 2795).
+    pub paste_image_format: PasteImageFormat,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
     /// file of its own). A user on Discord, 2026-11-20.
     pub wsl_drop_zone: bool,
@@ -2207,10 +2268,13 @@ pub struct Settings {
     /// (off: the dock's shell hook drops that flight, as since 1.1.6; Discord, 2026-12-10: "app windows lose their transitions").
     /// See `shell/taskbar_hide.rs`.
     pub dock_minimize_flight: bool,
+    /// macOS-style Genie or Scale animation when windows minimize to and restore from the Dock (off by default).
+    pub dock_minimize_animation: DockMinimizeAnim,
     /// Every screen snip is also saved to Pictures\Screenshots without asking (off: it is only copied to the clipboard, and the
     /// notice's Kaydet button saves it by hand). See `snip/`.
     pub snip_autosave: bool,
-    /// A short sound when a snip is taken (off). See `snip/` and `rf_win::sound::shutter`.
+    /// A short sound when a snip is taken (on: the user, 2026-12-15, "there is still no sound when I snip"; it can be turned off).
+    /// See `snip/` and `rf_win::sound::shutter`.
     pub snip_sound: bool,
     /// Set once a build with the one switch has read the file (`dock/parts.rs`, FILES FROM BEFORE). While the file does not have it and
     /// has the dock on, the parts it does not name are held off (see [`Settings::migrate`]); the first save writes it, together with the
@@ -2504,6 +2568,7 @@ impl Default for Settings {
             light_text: false,
             text_percent: 100,
             seasonal_decor: false,
+            seasonal_decor_no_dock: false,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
             seasonal_reset_done: false,
@@ -2547,6 +2612,7 @@ impl Default for Settings {
             list_item_width: 1,
             ctrl_wheel_layouts: false,
             ctrl_wheel_scrolls: false,
+            pinch_zoom: false,
             recent_arrivals: true,
             tab_shows_path: false,
             catch_explorer_windows: false,
@@ -2583,6 +2649,7 @@ impl Default for Settings {
             fast_recycle: true,
             fast_empty_bin: false,
             copy_verify: CopyVerify::Off,
+            paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
             status_clear_hours: 0,
@@ -2750,8 +2817,9 @@ impl Default for Settings {
             shell_taskbar_fully_hidden: false,
             shell_volume_keys: true,
             dock_minimize_flight: false,
+            dock_minimize_animation: DockMinimizeAnim::Off,
             snip_autosave: false,
-            snip_sound: false,
+            snip_sound: true,
             dock_one_switch: false,
             parts_unnamed_in_old_file: Vec::new(),
             desktop_icon_this_pc: Default::default(),
@@ -3790,6 +3858,18 @@ mod tests {
     }
 
     #[test]
+    fn keeping_the_decorations_off_the_dock_is_read_from_the_file_and_off_by_default() {
+        // a file from before the switch: the Dock stays decorated, as it was
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor && !s.seasonal_decor_no_dock);
+        // the switch on survives the migration and leaves the decorations themselves on
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\nseasonal_decor_no_dock = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor && s.seasonal_decor_no_dock);
+    }
+
+    #[test]
     fn background_is_turned_on_once_where_off_was_the_old_default() {
         let before = "first_start_ms = 1795000000000\nrun_in_background = false\n";
         // an install from before 1.2.0: off was the old default, so it is turned on and the notice is due
@@ -4477,7 +4557,7 @@ fn sync_name_index(on: bool, excluded: &[String], hard_drives: bool, drives: &[S
 
 #[cfg(test)]
 mod dock_tests {
-    use super::Settings;
+    use super::{DockMinimizeAnim, Settings};
 
     #[test]
     fn the_dock_is_off_keeps_windows_out_from_under_it_and_has_no_city() {
@@ -4694,8 +4774,10 @@ dock_own_notifications = 3
         assert!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_scroll_volume);
         assert!(!Settings::parse_lenient("dock_scroll_volume = false\n").unwrap().dock_scroll_volume);
         assert_eq!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_magnify, DockMagnify::Full, "a file from before has none: the default");
-        for (m, s, name) in [(DockMagnify::Off, Strength::Off, "off"), (DockMagnify::Subtle, Strength::Subtle, "subtle"), (DockMagnify::Full, Strength::Full, "full")] {
+        // "highlight": the icons keep their size (no magnification) and the one under the pointer gets a plate, as on Windows' taskbar
+        for (m, s, name) in [(DockMagnify::Off, Strength::Off, "off"), (DockMagnify::Highlight, Strength::Off, "highlight"), (DockMagnify::Subtle, Strength::Subtle, "subtle"), (DockMagnify::Full, Strength::Full, "full")] {
             assert_eq!(m.strength(), s);
+            assert_eq!(m.highlights(), m == DockMagnify::Highlight);
             let text = toml::to_string_pretty(&Settings { dock_magnify: m, ..Default::default() }).unwrap();
             assert!(text.contains(&format!("dock_magnify = \"{name}\"")), "{text}");
             assert_eq!(Settings::parse_lenient(&text).unwrap().dock_magnify, m);
@@ -4803,5 +4885,22 @@ dock_own_notifications = 3
         let text = toml::to_string_pretty(&custom).unwrap();
         let parsed = Settings::parse_lenient(&text).unwrap();
         assert_eq!(parsed.dock_side_elements, custom.dock_side_elements);
+    }
+
+    #[test]
+    fn dock_minimize_animation_defaults_off_and_round_trips() {
+        assert_eq!(Settings::default().dock_minimize_animation, DockMinimizeAnim::Off);
+        assert_eq!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_minimize_animation, DockMinimizeAnim::Off);
+        for (mode, name) in [
+            (DockMinimizeAnim::Off, "off"),
+            (DockMinimizeAnim::Genie, "genie"),
+            (DockMinimizeAnim::Scale, "scale"),
+        ] {
+            let text = toml::to_string_pretty(&Settings { dock_minimize_animation: mode, ..Default::default() }).unwrap();
+            assert!(text.contains(&format!("dock_minimize_animation = \"{name}\"")), "{text}");
+            assert_eq!(Settings::parse_lenient(&text).unwrap().dock_minimize_animation, mode);
+        }
+        let bad = Settings::parse_lenient("dock_minimize_animation = \"warp\"\nshow_hidden = true\n").unwrap();
+        assert_eq!(bad.dock_minimize_animation, DockMinimizeAnim::Off);
     }
 }

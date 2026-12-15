@@ -1,6 +1,8 @@
 //! English translations: (Turkish source string, English). Generated table; keep keys unique.
 
 pub const EN: &[(&str, &str)] = &[
+    ("Yapıştırılan resmin biçimi", "Format of the pasted picture"),
+    ("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.", "The format a picture from the clipboard is saved in when it is pasted as a file. PNG is lossless; JPG and WebP give smaller files."),
     ("Sistem özniteliği", "System attribute"),
     ("Aranacak metin", "Text to find"),
     ("Yerine yazılacak", "Replace with"),
@@ -26,6 +28,11 @@ pub const EN: &[(&str, &str)] = &[
     ("Uzantıyı da değiştir", "Rename the extension too"),
     ("Eski ad", "Old name"),
     ("Yeni ad", "New name"),
+    ("Joker", "Wildcard"),
+    ("Eski ad kalıbı (* ve ?)", "Old name mask (* and ?)"),
+    ("Yeni uzantı", "New extension"),
+    ("\"*\" ve \"?\" düzenli ifadede geçersizdir: \".*\" yazın ya da Joker sekmesini kullanın.", "\"*\" and \"?\" are not valid in a regular expression: write \".*\", or use the Wildcard tab."),
+    ("Ad çakışırsa numaralandır (001, 002…)", "Number names that would clash (001, 002…)"),
     ("yeniden adlandırılamadı", "could not be renamed"),
     ("Uygulanıyor…", "Applying…"),
     ("çakışma var, düzeltmeden uygulanamaz", "conflicts, fix them before applying"),
@@ -672,6 +679,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yılbaşı süsleri", "New Year's decorations"),
     ("10 Aralık ile 7 Ocak arasında Dock'un adalarının üstünde kar, arama kutularında buz olur. Hareket etmez, ek bir yük getirmez.", "From 10 December to 7 January, snow rests on the Dock's islands and ice on the search fields. Nothing moves, so it costs nothing."),
     ("Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.", "It isn't a season for decorations now; the next one comes with an update."),
+    ("No decorations on the Dock", "No decorations on the Dock"),
+    ("The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations.", "The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations."),
     ("Sezonsal", "Seasonal"),
     ("Süsleri kapat", "Turn off"),
     ("Arka planı kapat", "Turn off"),
@@ -2272,6 +2281,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Planlandıktan sonra değişti", "Changed since it was planned"),
     ("Bazı dosyalar atlandı", "Some files were skipped"),
     ("Simge büyütme", "Icon magnification"),
+    ("Highlight", "Highlight"),
     ("Fare dock'un üzerindeyken simgeler Mac'teki gibi büyür: Hafif 1,25 katına, Tam 1,55 katına kadar.", "With the pointer over the dock the icons grow like the Mac's dock: Subtle up to 1.25 times, Full up to 1.55 times."),
     ("Hafif", "Subtle"),
     ("Tam", "Full"),
@@ -2453,6 +2463,10 @@ pub const EN: &[(&str, &str)] = &[
     ("İmleç ekranın kenarına gelince Windows görev çubuğu çıkmaz. Kapalıyken Windows'un otomatik gizlemesi açılır ve görev çubuğu kenarda belirebilir.", "The Windows taskbar does not come up when the pointer reaches the screen's edge. When off, Windows' auto-hide is turned on and the taskbar can appear at the edge."),
     ("Küçültülen pencereler görev çubuğuna doğru uçsun", "Minimized windows fly toward the taskbar"),
     ("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.", "When on, Windows keeps its minimize and restore motion: a window flies toward where its button is on the hidden taskbar. When off, the motion is left out, because the place it goes to is not on screen."),
+    ("Pencere küçültme animasyonu", "Minimized window animation"),
+    ("Küçültülen pencereler macOS'taki gibi Dock simgesine doğru Cin ya da Ölçek efektiyle toplanır. Açıkken Windows'un kendi küçültme animasyonu geçici olarak kapatılır.", "Minimized windows animate into their Dock icon with the macOS Genie or Scale effect. Temporarily disables Windows' built-in minimize animation while on."),
+    ("Cin efekti (Genie)", "Genie Effect"),
+    ("Ölçek efekti (Scale)", "Scale Effect"),
     ("Dock sağ kenarda", "Dock on the right edge"),
     ("Dock'u ekranın sağ kenarına taşı. Kapalıyken alt kenarda kalır.", "Move the dock to the right edge. When off, it stays at the bottom."),
     ("Dock'un tamamı seçtiğiniz boyuta göre büyür ya da küçülür: adalar, simgeler, arama alanı, saat, tepsi simgeleri ve aralıklar. Orta, Dock'un her zamanki boyutudur. Değişiklik çalışan Dock'a hemen uygulanır.", "The whole dock grows or shrinks to the size you choose: the islands, the icons, the search field, the clock, the tray icons and the gaps. Medium is the dock's usual size. A change is applied to the running dock at once."),
@@ -3344,6 +3358,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu bağlantı açılsın mı?", "Open this link?"),
     ("Bu bağlantı bir web sayfası değil. Açılınca bir program başlayabilir ya da başka bir bilgisayardaki bir klasöre bağlanılabilir:", "This link is not a web page. Opening it can start a program or connect to a folder on another computer:"),
     ("Ctrl+tekerlek yalnızca kaydırsın", "Ctrl+wheel only scrolls"),
+    ("Dokunmatik yüzeyle sıkıştırınca boyut değişsin", "Pinching a touchpad changes the size"),
+    ("Açıkken iki parmakla sıkıştırmak veya açmak öğe boyutunu değiştirir (Ctrl+tekerlek gibi). Kapalıyken hareket yoksayılır.", "When on, pinching or spreading two fingers changes the item size (like Ctrl+wheel). When off, the gesture is ignored."),
     ("Açıkken Ctrl basılıyken de tekerlek ve dokunmatik yüzey listeyi kaydırır; Ctrl+tıklamayla seçerken görünüm değişmez.", "On: with Ctrl held the wheel and the touchpad still scroll the list, so selecting with Ctrl+click does not change the view."),
     ("Git alt menüsü (depo başlat, klonla)", "Git submenu (initialize, clone a repository)"),
     ("rustyfiles nasıl çalışsın", "How rustyfiles runs"),
@@ -3617,5 +3633,19 @@ pub const EN: &[(&str, &str)] = &[
     // issue 2784
     ("Yalnızca ada ve simgeye tıklayınca seç", "Select only by clicking the name or the icon"),
     ("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.", "In the Details view. The rest of a row counts as empty space: a double click there goes up, and a selection box selects only the items whose name or icon it touches."),
+    // Address bar path type (Windows / WSL / network)
+    ("Windows yolu", "Windows path"),
+    ("WSL yolu", "WSL path"),
+    ("WSL dağıtımı yok", "No WSL distribution"),
+    ("Adres türü", "Address type"),
+    ("Başka sunucu…", "Another server…"),
+    ("Ağ sunucusu", "Network server"),
+    ("Sunucu adı (örn. DESKTOP-5AP70BD)", "Server name (e.g. DESKTOP-5AP70BD)"),
+    ("sunucu", "server"),
+    ("Geçerli bir sunucu adı girin", "Enter a valid server name"),
+    ("Sunucu/paylaşım yolu", "Server/share path"),
+    // Add-on cards: a check and a settings button of their own
+    ("Güncel", "Up to date"),
+    ("HyperTask ayarları", "HyperTask settings"),
 ];
 

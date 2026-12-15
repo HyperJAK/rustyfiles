@@ -338,7 +338,7 @@ fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E 
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 
@@ -1126,6 +1126,8 @@ fn toolbar_icon_of(key: &str) -> L {
         "paste" => L::ClipboardPaste,
         "rename" => L::TextCursorInput,
         "share" => L::Share2,
+        "rotateleft" => L::RotateCcwSquare,
+        "rotateright" => L::RotateCwSquare,
         "delete" => L::Trash,
         "props" => L::Wrench,
         "edit" => L::FilePen,
@@ -2426,6 +2428,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.")
         }),
         sw("seasonal-decor", p, s.seasonal_decor, |s, v| s.seasonal_decor = v),
+    ));
+    // the Dock on its own (issues 2525, 2667): the snow on the taskbar can go while the windows keep their frost
+    v.push(card(
+        p,
+        L::PanelBottom,
+        t!("No decorations on the Dock"),
+        Some(t!("The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations.")),
+        sw("seasonal-decor-no-dock", p, s.seasonal_decor_no_dock, |s, v| s.seasonal_decor_no_dock = v),
     ));
     v
 }
@@ -4128,7 +4138,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             use crate::toolbar_layout::{Look, SEP};
             // (key, id, label, off unless asked for)
-            const BUTTONS: [(&str, &str, &str, bool); 32] = [
+            const BUTTONS: [(&str, &str, &str, bool); 34] = [
                 ("new", "tb-new", "Yeni", false),
                 ("newfolder", "tb-newfolder", "Yeni klasör", true),
                 ("cut", "tb-cut", "Kes", false),
@@ -4136,6 +4146,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ("paste", "tb-paste", "Yapıştır", false),
                 ("rename", "tb-rename", "Yeniden adlandır", false),
                 ("share", "tb-share", "Paylaş", false),
+                ("rotateleft", "tb-rotateleft", "Sola döndür", false),
+                ("rotateright", "tb-rotateright", "Sağa döndür", false),
                 ("delete", "tb-delete", "Sil", false),
                 ("props", "tb-props", "Özellikler", false),
                 ("edit", "tb-edit", "Metin düzenleyicide düzenle", true),
@@ -4554,6 +4566,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
         card(
             p,
+            L::MousePointer,
+            t!("Dokunmatik yüzeyle sıkıştırınca boyut değişsin"),
+            Some(t!("Açıkken iki parmakla sıkıştırmak veya açmak öğe boyutunu değiştirir (Ctrl+tekerlek gibi). Kapalıyken hareket yoksayılır.")),
+            sw("pinch-zoom", p, s.pinch_zoom, |s, v| s.pinch_zoom = v),
+        ),
+        card(
+            p,
             L::LayoutGrid,
             t!("Varsayılan düzen"),
             Some(t!("Uyarlanabilir: çoğunlukla resim/video olan klasörler ızgarada açılır.")),
@@ -4861,6 +4880,19 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Klasörleri yeni sekmede aç"), None, sw("dir-newtab", p, s.open_folders_in_new_tab, |s, v| s.open_folders_in_new_tab = v)));
+    v.push(card(
+        p,
+        L::ClipboardPaste,
+        t!("Yapıştırılan resmin biçimi"),
+        Some(t!("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.")),
+        dropdown(
+            "paste-image-format",
+            p,
+            s.paste_image_format,
+            vec![(crate::settings::PasteImageFormat::Png, "PNG".into()), (crate::settings::PasteImageFormat::Jpeg, "JPG".into()), (crate::settings::PasteImageFormat::Webp, "WebP".into())],
+            |s, v| s.paste_image_format = v,
+        ),
+    ));
     part_at(v.len(), Sub::FilesDelete);
     v.push(card(
         p,
