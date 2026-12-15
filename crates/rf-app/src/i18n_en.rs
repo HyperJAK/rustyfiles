@@ -3470,8 +3470,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Değişiklikler geri alınamadı", "Couldn't unstage the changes"),
     // round 2, batch A (dock)
     ("rustyfiles Windows kabuğu olduğu sürece Dock bu anahtardan bağımsız çalışır. Kapatmak için önce Genel'deki \"Windows kabuğu olarak rustyfiles\" ayarını kapatın.", "While rustyfiles is the Windows shell, the Dock runs whatever this switch says. To turn it off, first turn off \"rustyfiles as the Windows shell\" under General."),
-    ("Başlat düğmesinin çalıştıracağı program", "Program the Start button runs"),
-    ("rustyfiles Başlat menüsü kapalıyken Dock'taki logo Windows tuşu yerine bu komutu çalıştırır; örneğin Open-Shell için StartMenu.exe -toggle. Boşken Windows tuşu gönderilir.", "While the rustyfiles Start menu is off, the Dock's logo runs this command instead of sending the Windows key, for example StartMenu.exe -toggle for Open-Shell. Empty sends the Windows key."),
+    ("Başlat düğmesinin çalıştıracağı program, rustyfiles Başlat menüsü kapalıyken (örneğin Open-Shell için StartMenu.exe -toggle)", "Program the Start button runs while the rustyfiles Start menu is off (for example StartMenu.exe -toggle for Open-Shell)"),
     ("Sabitlenenler yalnızca ana ekranda, uygulamalar pencerenin olduğu ekranda", "Pins on the main screen only, apps where their window is"),
     // round 2, views (issues 1862 ...)
     ("Sütun görünümü açılan klasörden başlar", "Column view starts at the opened folder"),

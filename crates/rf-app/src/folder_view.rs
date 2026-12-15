@@ -13217,8 +13217,9 @@ fn list_picture(list: AnyElement, cx: &App) -> AnyElement {
 }
 
 /// What counts as "the same first letter" for [`FolderView::select_same_first_letter`]: the name's first character in lower case.
+/// Only the first character of that lower case: "İ" lowers to "i" plus a combining dot, and "İstanbul" and "izmir" share a letter.
 fn first_letter_key(name: &str) -> Option<String> {
-    name.chars().next().map(|c| c.to_lowercase().collect())
+    name.chars().next().and_then(|c| c.to_lowercase().next()).map(String::from)
 }
 
 #[cfg(test)]

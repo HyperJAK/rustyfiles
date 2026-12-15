@@ -243,7 +243,8 @@ fn read_editable(path: &Path) -> Option<(String, bool, bool)> {
     let bytes = std::fs::read(path).ok()?;
     let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF]);
     let raw = if bom { &bytes[3..] } else { &bytes[..] };
-    if raw.iter().take(4096).filter(|&&b| b == 0).count() > 2 {
+    // (one NUL is enough: a text file has none, and the box would drop it on save; issue 2205)
+    if raw.iter().take(4096).any(|&b| b == 0) {
         return None; // binary
     }
     let text = std::str::from_utf8(raw).ok()?;

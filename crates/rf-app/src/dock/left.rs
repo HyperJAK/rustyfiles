@@ -429,7 +429,7 @@ pub(super) fn press_start(mon: MonId, cx: &mut App) {
     }
 }
 
-/// The program the Start button runs in place of the Windows key (the setting "Başlat düğmesinin çalıştıracağı program"; empty: none).
+/// The program the Start button runs in place of the Windows key (the setting "Başlat düğmesinin çalıştıracağı program, rustyfiles Başlat menüsü kapalıyken (örneğin Open-Shell için StartMenu.exe -toggle)"; empty: none).
 fn start_command(cx: &App) -> Option<String> {
     cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_command.trim().to_string()).filter(|c| !c.is_empty())
 }

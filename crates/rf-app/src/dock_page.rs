@@ -684,8 +684,9 @@ pub(crate) fn entries() -> Vec<Entry> {
             Left,
             dock,
             L::Terminal,
-            t!("Başlat düğmesinin çalıştıracağı program"),
-            Some(t!("rustyfiles Başlat menüsü kapalıyken Dock'taki logo Windows tuşu yerine bu komutu çalıştırır; örneğin Open-Shell için StartMenu.exe -toggle. Boşken Windows tuşu gönderilir.")),
+            // (an Apps row shows the list under its title, never a description, so the explanation is in the title: issue 2146)
+            t!("Başlat düğmesinin çalıştıracağı program, rustyfiles Başlat menüsü kapalıyken (örneğin Open-Shell için StartMenu.exe -toggle)"),
+            None,
             Control::Apps(|s| s.dock_start_command.as_str(), |s, v| s.dock_start_command = v),
         ),
         e(
@@ -1530,6 +1531,7 @@ mod tests {
                 let rest = l.trim_start().strip_prefix("pub ")?;
                 let name = rest.split(':').next()?.trim();
                 // (`shell_submenu` is the context menu's "Show more options" switch, nothing to do with the shell host)
+                // (`shell_thumbnails_first` is a thumbnails switch on the files' view page, nothing to do with the shell host either)
                 // (the five parts' own values are overrides in the file: no switch on any page, the one switch brings them: `dock/parts.rs`)
                 // (`dock_one_switch` is the marker that the one switch's migration ran: written by the program, never shown: `settings.rs`)
                 // (`dock_hide_places` is the legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load: `settings.rs`)
@@ -1541,7 +1543,7 @@ mod tests {
                 // (`dock_side_same`, `dock_side_size`, `dock_side_elements` live in the expandable side-islands size card right under `dock_size`: `dock/side_card.rs`)
                 let own_cards = ["dock_weather_location", "dock_status_order", "dock_status_hidden", "dock_cc_hidden", "dock_side_same", "dock_side_size", "dock_side_elements"];
                 // (`ctrl_shift_esc_hypertask` is on this page too, under General beside `dock_hypertask`; issue 2247)
-                let ours = (name.starts_with("dock_") || name.starts_with("shell_") || name == "ctrl_shift_esc_hypertask") && name != "shell_submenu" && !overrides.contains(&name) && !own_cards.contains(&name) && name != "dock_one_switch" && name != "dock_hide_places";
+                let ours = (name.starts_with("dock_") || name.starts_with("shell_") || name == "ctrl_shift_esc_hypertask") && name != "shell_submenu" && name != "shell_thumbnails_first" && !overrides.contains(&name) && !own_cards.contains(&name) && name != "dock_one_switch" && name != "dock_hide_places";
                 (ours && rest.contains(':') && !rest.contains('(')).then(|| name.to_string())
             })
             .collect()
