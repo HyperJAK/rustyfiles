@@ -3626,6 +3626,17 @@ pub const EN: &[(&str, &str)] = &[
     // issue 2784
     ("Yalnızca ada ve simgeye tıklayınca seç", "Select only by clicking the name or the icon"),
     ("Ayrıntılar görünümünde. Satırın geri kalanı boş alan sayılır: oradan çift tıklama üst klasöre çıkar, seçim kutusu yalnızca adına veya simgesine değdiği öğeleri seçer.", "In the Details view. The rest of a row counts as empty space: a double click there goes up, and a selection box selects only the items whose name or icon it touches."),
+    // Address bar path type (Windows / WSL / network)
+    ("Windows yolu", "Windows path"),
+    ("WSL yolu", "WSL path"),
+    ("WSL dağıtımı yok", "No WSL distribution"),
+    ("Adres türü", "Address type"),
+    ("Başka sunucu…", "Another server…"),
+    ("Ağ sunucusu", "Network server"),
+    ("Sunucu adı (örn. DESKTOP-5AP70BD)", "Server name (e.g. DESKTOP-5AP70BD)"),
+    ("sunucu", "server"),
+    ("Geçerli bir sunucu adı girin", "Enter a valid server name"),
+    ("Sunucu/paylaşım yolu", "Server/share path"),
     // Add-on cards: a check and a settings button of their own
     ("Güncel", "Up to date"),
     ("HyperTask ayarları", "HyperTask settings"),
